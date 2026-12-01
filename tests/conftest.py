@@ -83,6 +83,9 @@ class FakeKismet:
         self.sources = load_fixture("all_sources.json")
         self.definitions = load_fixture("alert_definitions.json")
         self.backlog: list[dict[str, Any]] = []
+        self.devices: dict[str, list[dict[str, Any]]] = {}
+        self.device_lookups: list[str] = []
+        self.device_error: Exception | None = None
         self.admin = False
         self.sockets: list[FakeWebSocket] = []
         self.ws_errors: list[Exception] = []
@@ -107,6 +110,12 @@ class FakeKismet:
 
     async def get_alerts_since(self, ts: float) -> list[dict[str, Any]]:
         return [a for a in self.backlog if a["kismet.alert.timestamp"] > ts]
+
+    async def get_devices_by_mac(self, mac: str) -> list[dict[str, Any]]:
+        self.device_lookups.append(mac)
+        if self.device_error:
+            raise self.device_error
+        return copy.deepcopy(self.devices.get(mac, []))
 
     async def is_admin_key(self) -> bool:
         return self.admin
@@ -136,6 +145,7 @@ def kismet() -> Generator[FakeKismet]:
             f"{target}.get_alert_definitions", side_effect=fake.get_alert_definitions
         ),
         patch(f"{target}.get_alerts_since", side_effect=fake.get_alerts_since),
+        patch(f"{target}.get_devices_by_mac", side_effect=fake.get_devices_by_mac),
         patch(f"{target}.is_admin_key", side_effect=fake.is_admin_key),
         patch(f"{target}.ws_connect", side_effect=fake.ws_connect),
         patch(

@@ -86,6 +86,7 @@ data:
   other_mac: null
   channel: "6"
   frequency_mhz: 2437.0
+  channel_from_device: false  # true when looked up from the transmitter (see below)
   timestamp: "2026-12-01T12:00:00.123456+00:00"
   hash: 3735928559
   backfilled: false         # true when replayed after a websocket reconnect
@@ -108,6 +109,13 @@ automation:
           title: "Kismet: {{ trigger.event.data.header }}"
           message: "{{ trigger.event.data.text }}"
 ```
+
+Kismet takes an alert's channel from the beacon's DS Parameter Set tag, which 5 GHz
+beacons usually leave out, so alerts about 5 GHz APs arrive with channel 0 and no
+frequency. The integration then looks up the transmitter's device record
+(`/devices/by-mac/<mac>/devices.json`, readonly) and uses its current channel and
+frequency, with `channel_from_device: true`. Lookups are cached per MAC for 60 s. If the
+lookup fails, `channel` stays `null`.
 
 If the websocket drops, the integration reconnects with exponential backoff (1 s up to
 60 s). It then replays alerts it missed during the outage, up to 15 minutes back, with

@@ -19,6 +19,13 @@ PATH_SOURCES = "/datasource/all_sources.json"
 PATH_ALERT_DEFINITIONS = "/alerts/definitions.json"
 PATH_ALERTS_SINCE = "/alerts/last-time/{ts}/alerts.json"
 PATH_CHECK_LOGIN = "/session/check_login"
+PATH_DEVICES_BY_MAC = "/devices/by-mac/{mac}/devices.json"
+DEVICE_FIELDS = [
+    "kismet.device.base.phyname",
+    "kismet.device.base.channel",
+    "kismet.device.base.frequency",
+    "kismet.device.base.last_time",
+]
 PATH_EVENTBUS = "/eventbus/events.ws"
 
 
@@ -83,12 +90,17 @@ class KismetClient:
         base = self.url.replace("https://", "wss://", 1).replace("http://", "ws://", 1)
         return f"{base}{PATH_EVENTBUS}"
 
-    async def _get(self, path: str, *, want_json: bool = True) -> Any:
+    async def _get(
+        self, path: str, *, want_json: bool = True, body: dict[str, Any] | None = None
+    ) -> Any:
+        """GET ``path``, or POST ``body`` as JSON (Kismet's field-filter form)."""
         try:
             async with asyncio.timeout(REQUEST_TIMEOUT):
-                resp = await self._session.get(
+                resp = await self._session.request(
+                    "GET" if body is None else "POST",
                     f"{self.url}{path}",
                     headers=self._headers,
+                    json=body,
                     ssl=self._ssl,
                     allow_redirects=False,
                 )
@@ -135,6 +147,15 @@ class KismetClient:
         if not isinstance(data, list):
             raise KismetNotKismetError("alerts is not a list")
         return data
+
+    async def get_devices_by_mac(self, mac: str) -> list[dict[str, Any]]:
+        """Return the devices with this MAC (one per phy), with only a few fields."""
+        data = await self._get(
+            PATH_DEVICES_BY_MAC.format(mac=mac), body={"fields": DEVICE_FIELDS}
+        )
+        if not isinstance(data, list):
+            raise KismetNotKismetError("devices by-mac is not a list")
+        return [d for d in data if isinstance(d, dict)]
 
     async def is_admin_key(self) -> bool:
         """Return True if the key has the Kismet admin role."""

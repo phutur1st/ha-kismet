@@ -29,6 +29,7 @@ references are given so the next version bump can be re-checked quickly.
 | `/datasource/all_sources.json` | `datasourcetracker.cc:655` | per-source entities (poll) |
 | `/alerts/definitions.json` | `alertracker.cc:97` | event entity `event_types` (once at setup) |
 | `/alerts/last-time/<ts>/alerts.json` | `alertracker.cc:126` | backfill alerts missed while the websocket was down |
+| `/devices/by-mac/<mac>/devices.json` (POST `{"fields": [...]}`) | `devicetracker.cc:367` (RO) | channel/frequency for alerts Kismet sends with channel 0 |
 | `/session/check_login` (admin) | `kis_net_beast_httpd.cc:268` | config flow: refuse admin keys for v1 |
 | `/eventbus/events.ws` (websocket) | `eventbus.cc:60` | live alerts |
 
@@ -164,6 +165,15 @@ Every alert, live or backfilled, produces:
 
 Backfill events are rate-limited to the last 15 minutes, so a long outage doesn't replay
 hours of alerts into automations.
+
+**Missing alert channels.** Every 802.11 alert passes `dot11info->channel`, which comes only
+from the DS Parameter Set IE (`phy_80211_dissectors.cc:2162`, default `"0"` at
+`phy_80211.cc:174`). 5 GHz beacons usually omit that IE, so their alerts carry channel 0;
+CHANCHANGE even computes the HT primary channel (`phy_80211.cc:3948`) but raises the alert
+with the empty one (`:4415`). `kismet.alert.frequency` is registered but never set. When an
+alert has no channel, the stream looks up the transmitter (or source) MAC via by-mac, takes
+the most recently seen IEEE802.11 device with a non-zero channel, and marks the alert
+`channel_from_device`. Results are cached per MAC for 60 s; failures leave the alert as is.
 
 At start-up (first connect after setup, restart or reload) the stream loads the last hour
 from `/alerts/last-time/<now-3600>/alerts.json` *before* subscribing. These alerts fill the

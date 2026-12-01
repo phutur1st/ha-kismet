@@ -93,6 +93,7 @@ async def test_alert_fires_bus_event_and_event_entity(
         "other_mac": None,
         "channel": "6",
         "frequency_mhz": 2437.0,
+        "channel_from_device": False,
         "timestamp": "2025-12-01T12:00:00.123456+00:00",
         "hash": 3735928559,
         "backfilled": False,
@@ -318,3 +319,55 @@ async def test_startup_loads_last_hour_without_events(
     assert events == []
     await push(hass, kismet, alert_frame("APSPOOF", hash=23, timestamp=ALERT_TS))
     assert len(events) == 1
+
+
+async def test_missing_channel_filled_from_device(
+    hass: HomeAssistant,
+    kismet: FakeKismet,
+    config_entry: MockConfigEntry,
+    frozen: FrozenDateTimeFactory,
+) -> None:
+    """A 5 GHz alert with channel 0 gets the transmitter's channel, cached per MAC."""
+    mac = "02:00:00:00:00:BB"
+    kismet.devices[mac] = [
+        {
+            "kismet.device.base.phyname": "IEEE802.11",
+            "kismet.device.base.channel": "149",
+            "kismet.device.base.frequency": 5745000,
+            "kismet.device.base.last_time": ALERT_TS,
+        }
+    ]
+    await setup(hass, config_entry)
+    events = async_capture_events(hass, "kismet_alert")
+
+    await push(hass, kismet, alert_frame("CHANCHANGE", channel="0", frequency=0, transmitter_mac=mac))
+    await push(
+        hass,
+        kismet,
+        alert_frame("CHANCHANGE", channel="0", frequency=0, transmitter_mac=mac, hash=31),
+    )
+    # Kismet gave a channel: no lookup.
+    await push(hass, kismet, alert_frame("APSPOOF", channel="6", hash=32))
+
+    data = [e.data for e in events]
+    assert [(d["channel"], d["frequency_mhz"], d["channel_from_device"]) for d in data] == [
+        ("149", 5745.0, True),
+        ("149", 5745.0, True),
+        ("6", 2437.0, False),
+    ]
+    assert kismet.device_lookups == [mac]
+
+
+async def test_channel_lookup_failure_keeps_alert(
+    hass: HomeAssistant,
+    kismet: FakeKismet,
+    config_entry: MockConfigEntry,
+    frozen: FrozenDateTimeFactory,
+) -> None:
+    kismet.device_error = KismetConnectionError("HTTP 500")
+    await setup(hass, config_entry)
+    events = async_capture_events(hass, "kismet_alert")
+    await push(hass, kismet, alert_frame("CHANCHANGE", channel="0", frequency=0))
+    assert len(events) == 1
+    assert events[0].data["channel"] is None
+    assert events[0].data["channel_from_device"] is False

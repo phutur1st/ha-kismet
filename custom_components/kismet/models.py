@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 import ipaddress
 import re
@@ -234,6 +234,7 @@ class KismetAlert:
     frequency_mhz: float | None
     timestamp: float
     hash: int | None
+    channel_from_device: bool = False
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> KismetAlert:
@@ -263,6 +264,22 @@ class KismetAlert:
             frequency_mhz=freq,
             timestamp=float(data.get("kismet.alert.timestamp", 0) or 0),
             hash=int(raw_hash) if isinstance(raw_hash, (int, float)) else None,
+        )
+
+    @property
+    def lookup_mac(self) -> str | None:
+        """MAC to look up when Kismet gave no channel (5 GHz beacons carry none)."""
+        if self.channel is not None:
+            return None
+        return self.transmitter_mac or self.source_mac
+
+    def with_device_channel(self, channel: str, frequency_mhz: float | None) -> KismetAlert:
+        """Copy with the channel taken from the transmitter's device record."""
+        return replace(
+            self,
+            channel=channel,
+            frequency_mhz=self.frequency_mhz or frequency_mhz,
+            channel_from_device=True,
         )
 
     @property
@@ -299,7 +316,28 @@ class KismetAlert:
             "other_mac": self.other_mac,
             "channel": self.channel,
             "frequency_mhz": self.frequency_mhz,
+            "channel_from_device": self.channel_from_device,
             "timestamp": self.time.isoformat(),
             "hash": self.hash,
             "backfilled": backfilled,
         }
+
+
+def device_channel(devices: list[dict[str, Any]]) -> tuple[str, float | None] | None:
+    """Channel and frequency (MHz) of the most recently seen Wi-Fi device in a by-mac result."""
+    best: tuple[float, str, float | None] | None = None
+    for dev in devices:
+        phy = str(dev.get("kismet.device.base.phyname", "") or "")
+        if phy and phy != "IEEE802.11":
+            continue
+        chan = dev.get("kismet.device.base.channel")
+        if chan in (None, "", "0", 0):
+            continue
+        try:
+            freq_khz = float(dev.get("kismet.device.base.frequency") or 0)
+            seen = float(dev.get("kismet.device.base.last_time") or 0)
+        except (TypeError, ValueError):
+            freq_khz, seen = 0.0, 0.0
+        if best is None or seen > best[0]:
+            best = (seen, str(chan), freq_khz / 1000 if freq_khz else None)
+    return None if best is None else (best[1], best[2])

@@ -18,6 +18,7 @@ from custom_components.kismet.models import (
     Datasource,
     KismetAlert,
     common_label,
+    device_channel,
     group_sources,
     parse_remote_ip,
 )
@@ -178,3 +179,31 @@ def test_alert_channel_zero_is_none(raw, channel) -> None:
     data = load_fixture("eventbus_alert.json")["ALERT"]
     data["kismet.alert.channel"] = raw
     assert KismetAlert.from_json(data).channel == channel
+
+
+async def test_devices_by_mac_posts_fields(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    mac = "02:00:00:00:00:AA"
+    aioclient_mock.post(f"{TEST_URL}/devices/by-mac/{mac}/devices.json", json=[{"a": 1}, 5])
+    client = KismetClient(async_get_clientsession(hass), TEST_URL, TEST_KEY)
+    assert await client.get_devices_by_mac(mac) == [{"a": 1}]
+    method, _, body, headers = aioclient_mock.mock_calls[0]
+    assert method == "POST"
+    assert "kismet.device.base.channel" in body["fields"]
+    assert headers == {"Cookie": f"KISMET={TEST_KEY}"}
+
+
+def test_device_channel_picks_latest_wifi() -> None:
+    devices = [
+        {"kismet.device.base.phyname": "Bluetooth", "kismet.device.base.channel": "FHSS",
+         "kismet.device.base.last_time": 300},
+        {"kismet.device.base.phyname": "IEEE802.11", "kismet.device.base.channel": "0",
+         "kismet.device.base.last_time": 200},
+        {"kismet.device.base.phyname": "IEEE802.11", "kismet.device.base.channel": "36",
+         "kismet.device.base.frequency": 5180000, "kismet.device.base.last_time": 50},
+        {"kismet.device.base.phyname": "IEEE802.11", "kismet.device.base.channel": "149",
+         "kismet.device.base.frequency": 5745000, "kismet.device.base.last_time": 100},
+    ]
+    assert device_channel(devices) == ("149", 5745.0)
+    assert device_channel([]) is None

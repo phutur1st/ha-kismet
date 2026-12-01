@@ -26,12 +26,15 @@ from .const import (
     RECONNECT_STABLE,
     WS_HEARTBEAT,
 )
-from .models import KismetAlert
+from .models import KismetAlert, device_channel
 
 _LOGGER = logging.getLogger(__name__)
 
 # Small overlap so an alert raised right at disconnect time is not lost; dedup drops repeats.
 BACKFILL_OVERLAP = 5.0
+# Device channel lookups are cached per MAC so an alert flood costs one request.
+CHANNEL_CACHE_TTL = 60.0
+CHANNEL_LOOKUP_TIMEOUT = 5.0
 
 
 class KismetEventStream:
@@ -56,6 +59,7 @@ class KismetEventStream:
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._disconnected_at: float | None = None
         self._seeded = False
+        self._channel_cache: dict[str, tuple[float, tuple[str, float | None] | None]] = {}
         self._listeners: list[Callable[[], None]] = []
         self._sleep = asyncio.sleep  # patched in tests
 
@@ -144,7 +148,9 @@ class KismetEventStream:
     async def _read(self, ws: aiohttp.ClientWebSocketResponse) -> None:
         async for msg in ws:
             if msg.type == aiohttp.WSMsgType.TEXT:
-                self.handle_message(msg.data)
+                alert = self.parse_message(msg.data)
+                if alert is not None:
+                    self.hub.async_process(await self._fill_channel(alert))
             elif msg.type == aiohttp.WSMsgType.ERROR:
                 raise aiohttp.ClientError(f"websocket error: {ws.exception()}")
             elif msg.type in (
@@ -154,20 +160,47 @@ class KismetEventStream:
             ):
                 break
 
-    @callback
-    def handle_message(self, raw: str) -> None:
+    @staticmethod
+    def parse_message(raw: str) -> KismetAlert | None:
         """Parse one eventbus frame: ``{"ALERT": {kismet.alert.*}}``."""
         try:
             data: Any = json.loads(raw)
         except ValueError:
             _LOGGER.debug("Ignoring non-JSON eventbus frame")
-            return
+            return None
         if not isinstance(data, dict):
-            return
+            return None
         alert = data.get("ALERT")
         if not isinstance(alert, dict):
-            return
-        self.hub.async_process(KismetAlert.from_json(alert))
+            return None
+        return KismetAlert.from_json(alert)
+
+    async def _fill_channel(self, alert: KismetAlert) -> KismetAlert:
+        """Fill a missing channel from the transmitter's device record.
+
+        Kismet takes an alert's channel from the beacon's DS Parameter Set tag, which 5 GHz
+        beacons usually omit, so those alerts arrive with channel 0. Best effort: any error
+        leaves the alert as it was.
+        """
+        mac = alert.lookup_mac
+        if mac is None:
+            return alert
+        now = dt_util.utcnow().timestamp()
+        cached = self._channel_cache.get(mac)
+        if cached is not None and now - cached[0] < CHANNEL_CACHE_TTL:
+            found = cached[1]
+        else:
+            try:
+                async with asyncio.timeout(CHANNEL_LOOKUP_TIMEOUT):
+                    devices = await self.client.get_devices_by_mac(mac)
+            except (KismetError, TimeoutError) as err:
+                _LOGGER.debug("Kismet device lookup for %s failed: %s", mac, err)
+                return alert
+            found = device_channel(devices)
+            if len(self._channel_cache) > 256:
+                self._channel_cache.clear()
+            self._channel_cache[mac] = (now, found)
+        return alert if found is None else alert.with_device_channel(*found)
 
     async def _backfill(self, disconnected_at: float) -> None:
         now = dt_util.utcnow().timestamp()
@@ -181,11 +214,12 @@ class KismetEventStream:
             (KismetAlert.from_json(a) for a in alerts if isinstance(a, dict)),
             key=lambda a: a.timestamp,
         )
-        replayed = sum(
-            1
-            for a in parsed
-            if a.timestamp >= since and self.hub.async_process(a, backfilled=True)
-        )
+        replayed = 0
+        for a in parsed:
+            if a.timestamp >= since and self.hub.async_process(
+                await self._fill_channel(a), backfilled=True
+            ):
+                replayed += 1
         if replayed:
             _LOGGER.info("Replayed %s Kismet alerts missed while disconnected", replayed)
 
