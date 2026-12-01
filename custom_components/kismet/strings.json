@@ -1,0 +1,115 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect to Kismet",
+        "description": "Enter the Kismet web/API address and an API key with the `readonly` role (Kismet UI: Settings → API Keys).",
+        "data": {
+          "url": "URL",
+          "api_key": "API key (readonly role)",
+          "verify_ssl": "Verify SSL certificate"
+        },
+        "data_description": {
+          "url": "For example http://192.168.1.10:2501",
+          "api_key": "Sent only as the KISMET cookie. Admin keys are refused; this integration is read-only."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Re-authenticate Kismet",
+        "description": "Kismet at {url} rejected the API key. Enter a new key with the `readonly` role.",
+        "data": {
+          "api_key": "API key (readonly role)"
+        }
+      },
+      "reconfigure": {
+        "title": "Reconfigure Kismet",
+        "data": {
+          "url": "URL",
+          "api_key": "API key (readonly role)",
+          "verify_ssl": "Verify SSL certificate"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Failed to connect to Kismet.",
+      "invalid_auth": "The API key was rejected.",
+      "invalid_url": "The URL is not valid.",
+      "not_kismet": "The server answered, but it does not look like Kismet.",
+      "admin_key": "This key has the admin role. Create a key with the readonly role instead.",
+      "unknown": "Unexpected error."
+    },
+    "abort": {
+      "already_configured": "This Kismet server is already configured.",
+      "reauth_successful": "Re-authentication was successful.",
+      "reconfigure_successful": "Reconfiguration was successful.",
+      "different_server": "The URL points to a different Kismet server than this entry. Add it as a new integration instead."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Kismet options",
+        "data": {
+          "scan_interval": "Polling interval",
+          "active_window": "Alert active window",
+          "min_severity": "Minimum severity for \"Any alert active\"",
+          "expected_sources": "Expected datasources",
+          "source_down_grace": "Grace period before raising a repair"
+        },
+        "data_description": {
+          "active_window": "How long an alert keeps the \"… active\" binary sensors on.",
+          "expected_sources": "A Repairs issue is raised when one of these datasources is missing or not running.",
+          "source_down_grace": "How long a datasource may be down before the issue is raised."
+        }
+      }
+    }
+  },
+  "selector": {
+    "severity": {
+      "options": {
+        "info": "Info",
+        "low": "Low",
+        "medium": "Medium",
+        "high": "High",
+        "critical": "Critical"
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "running": { "name": "{source} running" },
+      "eventbus": { "name": "Eventbus" },
+      "active_evil_twin": { "name": "Evil twin active" },
+      "active_deauth": { "name": "Deauth attack active" },
+      "active_channel_change": { "name": "Channel change active" },
+      "active_any_alert": { "name": "Any alert active" }
+    },
+    "sensor": {
+      "devices": { "name": "Devices" },
+      "alert_rate": { "name": "Alert rate" },
+      "started": { "name": "Started" },
+      "memory": { "name": "Memory" },
+      "packets": { "name": "{source} packets" },
+      "channel": { "name": "{source} channel" },
+      "last_error": { "name": "{source} last error" }
+    },
+    "event": {
+      "alert": {
+        "name": "Alert",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "other": "Other"
+            }
+          }
+        }
+      }
+    }
+  },
+  "issues": {
+    "source_down": {
+      "title": "Kismet datasource {name} is down",
+      "description": "The expected Kismet datasource **{name}** is down: {reason}.\n\nCheck the sensor host and its capture tool. This issue clears by itself when the datasource is running again. To stop watching this datasource, remove it from the integration options."
+    }
+  }
+}

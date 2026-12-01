@@ -1,0 +1,18 @@
+{
+ "ALERT": {
+  "kismet.alert.device_key": "4202770D00000000_0200000000AA",
+  "kismet.alert.header": "APSPOOF",
+  "kismet.alert.class": "SPOOF",
+  "kismet.alert.hash": 3735928559,
+  "kismet.alert.severity": 15,
+  "kismet.alert.phy_id": 1,
+  "kismet.alert.timestamp": 1764590400.123456,
+  "kismet.alert.transmitter_mac": "02:00:00:00:00:aa",
+  "kismet.alert.source_mac": "02:00:00:00:00:aa",
+  "kismet.alert.dest_mac": "FF:FF:FF:FF:FF:FF",
+  "kismet.alert.other_mac": "00:00:00:00:00:00",
+  "kismet.alert.channel": "6",
+  "kismet.alert.frequency": 2437000.0,
+  "kismet.alert.text": "Unauthorized device (02:00:00:00:00:AA) advertising for SSID 'TestNet', matching APSPOOF rule TestNet with SSID which may indicate spoofing or impersonation."
+ }
+}

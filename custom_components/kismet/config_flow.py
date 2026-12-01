@@ -1,0 +1,300 @@
+"""Config flow for Kismet."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+import logging
+from typing import Any
+
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
+from homeassistant.const import CONF_API_KEY, CONF_SCAN_INTERVAL, CONF_URL, CONF_VERIFY_SSL
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import selector
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+import voluptuous as vol
+
+from .api import (
+    KismetAuthError,
+    KismetClient,
+    KismetConnectionError,
+    KismetNotKismetError,
+    normalize_url,
+)
+from .const import (
+    CONF_ACTIVE_WINDOW,
+    CONF_EXPECTED_SOURCES,
+    CONF_MIN_SEVERITY,
+    CONF_SOURCE_GRACE,
+    DEFAULT_ACTIVE_WINDOW,
+    DEFAULT_MIN_SEVERITY,
+    DEFAULT_SCAN_INTERVAL,
+    DEFAULT_SOURCE_GRACE,
+    DOMAIN,
+    MAX_SCAN_INTERVAL,
+    MIN_SCAN_INTERVAL,
+    SEVERITY_LEVELS,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+PASSWORD = selector.TextSelector(
+    selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+)
+
+
+async def validate_input(
+    hass: HomeAssistant, url: str, api_key: str, verify_ssl: bool
+) -> dict[str, Any]:
+    """Check the key works and is not an admin key. Returns the status dict.
+
+    Raises ValueError (bad URL) or a Kismet* error.
+    """
+    client = KismetClient(
+        async_get_clientsession(hass, verify_ssl=verify_ssl),
+        url,
+        api_key,
+        verify_ssl=verify_ssl,
+    )
+    status = await client.get_status()
+    if await client.is_admin_key():
+        raise AdminKeyError
+    return status
+
+
+class AdminKeyError(Exception):
+    """v1 is read-only and refuses admin keys."""
+
+
+def _errors_for(err: Exception) -> str:
+    if isinstance(err, ValueError):
+        return "invalid_url"
+    if isinstance(err, KismetAuthError):
+        return "invalid_auth"
+    if isinstance(err, AdminKeyError):
+        return "admin_key"
+    if isinstance(err, KismetNotKismetError):
+        return "not_kismet"
+    if isinstance(err, KismetConnectionError):
+        return "cannot_connect"
+    return "unknown"
+
+
+async def _try(
+    hass: HomeAssistant, url: str, api_key: str, verify_ssl: bool
+) -> tuple[dict[str, Any] | None, str | None]:
+    try:
+        return await validate_input(hass, url, api_key, verify_ssl), None
+    except (
+        ValueError,
+        KismetAuthError,
+        KismetConnectionError,
+        KismetNotKismetError,
+        AdminKeyError,
+    ) as err:
+        return None, _errors_for(err)
+    except Exception:
+        _LOGGER.exception("Unexpected error validating Kismet")
+        return None, "unknown"
+
+
+class KismetConfigFlow(ConfigFlow, domain=DOMAIN):
+    """Handle a config flow for Kismet."""
+
+    VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> KismetOptionsFlow:
+        """Options flow."""
+        return KismetOptionsFlow()
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """First step: URL and readonly API key."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            verify = user_input.get(CONF_VERIFY_SSL, True)
+            status, error = await _try(
+                self.hass, user_input[CONF_URL], user_input[CONF_API_KEY], verify
+            )
+            if error:
+                errors["base"] = error
+            else:
+                url = normalize_url(user_input[CONF_URL])
+                await self.async_set_unique_id(url)
+                self._abort_if_unique_id_configured()
+                assert status is not None
+                title = str(status.get("kismet.system.server_name") or "Kismet")
+                return self.async_create_entry(
+                    title=title,
+                    data={
+                        CONF_URL: url,
+                        CONF_API_KEY: user_input[CONF_API_KEY],
+                        CONF_VERIFY_SSL: verify,
+                    },
+                )
+
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_URL, default=(user_input or {}).get(CONF_URL, "http://")): str,
+                vol.Required(CONF_API_KEY): PASSWORD,
+                vol.Optional(
+                    CONF_VERIFY_SSL, default=(user_input or {}).get(CONF_VERIFY_SSL, True)
+                ): bool,
+            }
+        )
+        return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
+
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Start reauth when the key is rejected."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for a new key."""
+        entry = self._get_reauth_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            _, error = await _try(
+                self.hass,
+                entry.data[CONF_URL],
+                user_input[CONF_API_KEY],
+                entry.data.get(CONF_VERIFY_SSL, True),
+            )
+            if error:
+                errors["base"] = error
+            else:
+                return self.async_update_reload_and_abort(
+                    entry, data_updates={CONF_API_KEY: user_input[CONF_API_KEY]}
+                )
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            data_schema=vol.Schema({vol.Required(CONF_API_KEY): PASSWORD}),
+            description_placeholders={"url": entry.data[CONF_URL]},
+            errors=errors,
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Change URL or key."""
+        entry = self._get_reconfigure_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            verify = user_input.get(CONF_VERIFY_SSL, True)
+            _, error = await _try(
+                self.hass, user_input[CONF_URL], user_input[CONF_API_KEY], verify
+            )
+            if error:
+                errors["base"] = error
+            else:
+                url = normalize_url(user_input[CONF_URL])
+                await self.async_set_unique_id(url)
+                self._abort_if_unique_id_mismatch(reason="different_server")
+                return self.async_update_reload_and_abort(
+                    entry,
+                    data_updates={
+                        CONF_URL: url,
+                        CONF_API_KEY: user_input[CONF_API_KEY],
+                        CONF_VERIFY_SSL: verify,
+                    },
+                )
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_URL, default=entry.data[CONF_URL]): str,
+                vol.Required(CONF_API_KEY): PASSWORD,
+                vol.Optional(
+                    CONF_VERIFY_SSL, default=entry.data.get(CONF_VERIFY_SSL, True)
+                ): bool,
+            }
+        )
+        return self.async_show_form(
+            step_id="reconfigure", data_schema=schema, errors=errors
+        )
+
+
+class KismetOptionsFlow(OptionsFlow):
+    """Options: intervals, alert window, expected sources."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Single options step."""
+        if user_input is not None:
+            return self.async_create_entry(data=user_input)
+
+        options = self.config_entry.options
+        current = list(options.get(CONF_EXPECTED_SOURCES, []))
+        names: set[str] = set(current)
+        runtime = getattr(self.config_entry, "runtime_data", None)
+        if runtime is not None and runtime.coordinator.data is not None:
+            names.update(s.name for s in runtime.coordinator.data.sources.values())
+
+        schema = vol.Schema(
+            {
+                vol.Required(
+                    CONF_SCAN_INTERVAL,
+                    default=options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=MIN_SCAN_INTERVAL,
+                        max=MAX_SCAN_INTERVAL,
+                        step=1,
+                        unit_of_measurement="s",
+                        mode=selector.NumberSelectorMode.BOX,
+                    )
+                ),
+                vol.Required(
+                    CONF_ACTIVE_WINDOW,
+                    default=options.get(CONF_ACTIVE_WINDOW, DEFAULT_ACTIVE_WINDOW),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=30,
+                        max=3600,
+                        step=1,
+                        unit_of_measurement="s",
+                        mode=selector.NumberSelectorMode.BOX,
+                    )
+                ),
+                vol.Required(
+                    CONF_MIN_SEVERITY,
+                    default=options.get(CONF_MIN_SEVERITY, DEFAULT_MIN_SEVERITY),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=list(SEVERITY_LEVELS),
+                        translation_key="severity",
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional(CONF_EXPECTED_SOURCES, default=current): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=sorted(names),
+                        multiple=True,
+                        custom_value=True,
+                        mode=selector.SelectSelectorMode.LIST,
+                    )
+                ),
+                vol.Required(
+                    CONF_SOURCE_GRACE,
+                    default=options.get(CONF_SOURCE_GRACE, DEFAULT_SOURCE_GRACE),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=0,
+                        max=3600,
+                        step=1,
+                        unit_of_measurement="s",
+                        mode=selector.NumberSelectorMode.BOX,
+                    )
+                ),
+            }
+        )
+        return self.async_show_form(step_id="init", data_schema=schema)

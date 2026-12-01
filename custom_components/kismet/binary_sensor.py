@@ -1,0 +1,151 @@
+"""Binary sensors for Kismet."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from homeassistant.components.binary_sensor import (
+    BinarySensorDeviceClass,
+    BinarySensorEntity,
+)
+from homeassistant.const import EntityCategory
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+
+from . import KismetConfigEntry
+from .const import ACTIVE_ANY, ACTIVE_GROUPS
+from .entity import (
+    KismetServerEntity,
+    KismetSourceEntity,
+    new_source_uuids,
+    server_device_info,
+)
+
+PARALLEL_UPDATES = 0
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: KismetConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    """Set up binary sensors."""
+    entities: list[BinarySensorEntity] = [KismetEventbusSensor(entry)]
+    entities += [
+        KismetActiveSensor(entry, group) for group in (*ACTIVE_GROUPS, ACTIVE_ANY)
+    ]
+    async_add_entities(entities)
+
+    known: set[str] = set()
+
+    @callback
+    def _add_sources() -> None:
+        new = new_source_uuids(entry, known)
+        if new:
+            async_add_entities(KismetSourceRunningSensor(entry, u) for u in new)
+
+    _add_sources()
+    entry.async_on_unload(entry.runtime_data.coordinator.async_add_listener(_add_sources))
+
+
+class KismetSourceRunningSensor(KismetSourceEntity, BinarySensorEntity):
+    """Datasource is running, not paused and not in error."""
+
+    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
+
+    def __init__(self, entry: KismetConfigEntry, uuid: str) -> None:
+        super().__init__(entry, uuid, "running")
+
+    @property
+    def is_on(self) -> bool | None:
+        src = self.source
+        return src.is_up if src else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        src = self.source
+        if src is None:
+            return None
+        return {
+            "running": src.running,
+            "paused": src.paused,
+            "error": src.error,
+            "error_reason": src.error_reason or None,
+            "remote_ip": src.remote_ip,
+            "interface": src.interface or None,
+            "hardware": src.hardware or None,
+            "uuid": src.uuid,
+        }
+
+
+class KismetEventbusSensor(KismetServerEntity, BinarySensorEntity):
+    """Eventbus websocket connected."""
+
+    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, entry: KismetConfigEntry) -> None:
+        super().__init__(entry, "eventbus")
+        self._stream = entry.runtime_data.stream
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(self._stream.async_add_listener(self.async_write_ha_state))
+
+    @property
+    def available(self) -> bool:
+        # Independent of the REST poll.
+        return True
+
+    @property
+    def is_on(self) -> bool:
+        return self._stream.connected
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "connect_count": self._stream.connect_count,
+            "last_error": self._stream.last_error,
+        }
+
+
+class KismetActiveSensor(BinarySensorEntity):
+    """On while a matching alert was seen within the active window."""
+
+    _attr_has_entity_name = True
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    _attr_should_poll = False
+
+    def __init__(self, entry: KismetConfigEntry, group: str) -> None:
+        self._hub = entry.runtime_data.hub
+        self._group = group
+        self._attr_unique_id = f"{entry.entry_id}:server:active_{group}"
+        self._attr_translation_key = f"active_{group}"
+        self._attr_device_info = server_device_info(entry)
+
+    async def async_added_to_hass(self) -> None:
+        @callback
+        def _update(alert: Any, payload: Any) -> None:
+            self.async_write_ha_state()
+
+        self.async_on_remove(self._hub.async_add_listener(_update))
+
+    @property
+    def is_on(self) -> bool:
+        return self._hub.is_active(self._group)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        state = self._hub.groups[self._group]
+        last = state.last
+        attrs: dict[str, Any] = {
+            "count": self._hub.window_count(self._group),
+            "window_seconds": int(self._hub.window),
+            "last_header": last.header if last else None,
+            "last_transmitter": last.transmitter_mac if last else None,
+            "last_text": last.text if last else None,
+            "last_time": last.time.isoformat() if last else None,
+        }
+        if self._group in ACTIVE_GROUPS:
+            attrs["headers"] = sorted(ACTIVE_GROUPS[self._group])
+        return attrs

@@ -1,0 +1,38 @@
+[
+ {
+  "kismet.alert.definition.header": "APSPOOF",
+  "kismet.alert.definition.class": "SPOOF",
+  "kismet.alert.definition.severity": 15,
+  "kismet.alert.definition.description": "test"
+ },
+ {
+  "kismet.alert.definition.header": "DEAUTHFLOOD",
+  "kismet.alert.definition.class": "DOS",
+  "kismet.alert.definition.severity": 15,
+  "kismet.alert.definition.description": "test"
+ },
+ {
+  "kismet.alert.definition.header": "BCASTDISCON",
+  "kismet.alert.definition.class": "DOS",
+  "kismet.alert.definition.severity": 10,
+  "kismet.alert.definition.description": "test"
+ },
+ {
+  "kismet.alert.definition.header": "CHANCHANGE",
+  "kismet.alert.definition.class": "SPOOF",
+  "kismet.alert.definition.severity": 10,
+  "kismet.alert.definition.description": "test"
+ },
+ {
+  "kismet.alert.definition.header": "SOURCEERROR",
+  "kismet.alert.definition.class": "SYSTEM",
+  "kismet.alert.definition.severity": 15,
+  "kismet.alert.definition.description": "test"
+ },
+ {
+  "kismet.alert.definition.header": "NOCLIENTMFP",
+  "kismet.alert.definition.class": "EXPLOIT",
+  "kismet.alert.definition.severity": 0,
+  "kismet.alert.definition.description": "test"
+ }
+]
