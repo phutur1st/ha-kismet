@@ -171,3 +171,10 @@ def test_alert_null_macs_and_frequency() -> None:
     assert alert.other_mac is None
     assert alert.frequency_mhz == 2437.0
     assert alert.time.isoformat() == "2025-12-01T12:00:00.123456+00:00"
+
+
+@pytest.mark.parametrize(("raw", "channel"), [("0", None), (0, None), ("", None), ("11", "11"), (6, "6")])
+def test_alert_channel_zero_is_none(raw, channel) -> None:
+    data = load_fixture("eventbus_alert.json")["ALERT"]
+    data["kismet.alert.channel"] = raw
+    assert KismetAlert.from_json(data).channel == channel

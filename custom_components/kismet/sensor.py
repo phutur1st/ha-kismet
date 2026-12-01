@@ -146,6 +146,8 @@ class KismetPacketsSensor(KismetSourceEntity, SensorEntity):
 
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_native_unit_of_measurement = "packets/min"
+    # The counter-delta fallback gives fractions; whole packets read better.
+    _attr_suggested_display_precision = 0
 
     def __init__(self, entry: KismetConfigEntry, uuid: str) -> None:
         super().__init__(entry, uuid, "packets")

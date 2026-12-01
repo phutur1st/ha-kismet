@@ -258,7 +258,8 @@ class KismetAlert:
             source_mac=_clean_mac(data.get("kismet.alert.source_mac")),
             dest_mac=_clean_mac(data.get("kismet.alert.dest_mac")),
             other_mac=_clean_mac(data.get("kismet.alert.other_mac")),
-            channel=str(channel) if channel not in (None, "") else None,
+            # Kismet sends channel 0 (e.g. on CHANCHANGE) when it has none to report.
+            channel=str(channel) if channel not in (None, "", "0", 0) else None,
             frequency_mhz=freq,
             timestamp=float(data.get("kismet.alert.timestamp", 0) or 0),
             hash=int(raw_hash) if isinstance(raw_hash, (int, float)) else None,

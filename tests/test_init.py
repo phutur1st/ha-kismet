@@ -127,6 +127,8 @@ async def test_entity_states(
     assert hass.states.get(eid(hass, "binary_sensor", f"{e}:{U}01:running")).state == STATE_ON
     # 60 one-second samples of 2 packets.
     assert hass.states.get(eid(hass, "sensor", f"{e}:{U}01:packets")).state == "120.0"
+    packets = er.async_get(hass).async_get(eid(hass, "sensor", f"{e}:{U}01:packets"))
+    assert packets.options["sensor"]["suggested_display_precision"] == 0
     assert hass.states.get(eid(hass, "sensor", f"{e}:{U}01:channel")).state == "hopping"
     assert hass.states.get(eid(hass, "sensor", f"{e}:{U}02:channel")).state == "36"
     assert hass.states.get(eid(hass, "sensor", f"{e}:{U}01:last_error")).state == "none"
