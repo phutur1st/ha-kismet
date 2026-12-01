@@ -287,3 +287,34 @@ async def test_eventbus_auth_failure_starts_reauth(
     assert [f["context"]["source"] for f in flows] == [SOURCE_REAUTH]
     eventbus = eid(hass, "binary_sensor", f"{config_entry.entry_id}:server:eventbus")
     assert hass.states.get(eventbus).state == STATE_OFF
+
+
+async def test_startup_loads_last_hour_without_events(
+    hass: HomeAssistant,
+    kismet: FakeKismet,
+    config_entry: MockConfigEntry,
+    frozen: FrozenDateTimeFactory,
+) -> None:
+    """After a restart the alert rate and open windows come back; no events refire."""
+    recent = alert_frame("APSPOOF", hash=20, timestamp=ALERT_TS - 60, severity=15)
+    kismet.backlog = [
+        recent["ALERT"],
+        alert_frame("CHANCHANGE", hash=21, timestamp=ALERT_TS - 1800)["ALERT"],
+        alert_frame("DEAUTHFLOOD", hash=22, timestamp=ALERT_TS - 7200)["ALERT"],
+    ]
+    events = async_capture_events(hass, "kismet_alert")
+    await setup(hass, config_entry)
+    await asyncio.wait_for(kismet.connected.wait(), 5)
+    await hass.async_block_till_done()
+
+    entry_id = config_entry.entry_id
+    assert config_entry.runtime_data.hub.alert_rate() == 2
+    assert hass.states.get(eid(hass, "binary_sensor", f"{entry_id}:server:active_evil_twin")).state == STATE_ON
+    assert hass.states.get(eid(hass, "binary_sensor", f"{entry_id}:server:active_deauth")).state == STATE_OFF
+    assert events == []
+
+    # The same alert arriving live afterwards is a duplicate.
+    await push(hass, kismet, recent)
+    assert events == []
+    await push(hass, kismet, alert_frame("APSPOOF", hash=23, timestamp=ALERT_TS))
+    assert len(events) == 1

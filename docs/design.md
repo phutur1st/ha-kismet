@@ -158,11 +158,18 @@ Every alert, live or backfilled, produces:
   defined later. The attributes are the same payload.
 - **Active binary_sensors**: each matching alert extends `active_until = now + window`
   (option, default 300 s) and schedules a clear with `async_call_later`. Attributes: `count`
-  in the window, `last_header`, `last_transmitter`, `last_text`. They restore to *off* at
-  start-up (no stale "attack active" after a restart).
+  in the window, `last_header`, `last_transmitter`, `last_text`. They are not restored
+  from HA's state store. At start-up they are rebuilt from Kismet's own alert history
+  (below), so one stays on only if a matching alert is still inside its window.
 
 Backfill events are rate-limited to the last 15 minutes, so a long outage doesn't replay
 hours of alerts into automations.
+
+At start-up (first connect after setup, restart or reload) the stream loads the last hour
+from `/alerts/last-time/<now-3600>/alerts.json` *before* subscribing. These alerts fill the
+alert rate, the active windows and the dedup set, but fire no events, so a reload neither
+resets **Alert rate** to 0 nor replays alerts into automations. Loading before subscribing
+means a live alert can't be swallowed as a duplicate of the history.
 
 ## 5. Flows
 

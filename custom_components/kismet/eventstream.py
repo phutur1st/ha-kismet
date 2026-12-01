@@ -19,6 +19,7 @@ from homeassistant.util import dt as dt_util
 from .alerts import AlertHub
 from .api import KismetAuthError, KismetClient, KismetError
 from .const import (
+    ALERT_RATE_WINDOW,
     BACKFILL_WINDOW,
     RECONNECT_MAX,
     RECONNECT_MIN,
@@ -54,6 +55,7 @@ class KismetEventStream:
         self._task: asyncio.Task | None = None
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._disconnected_at: float | None = None
+        self._seeded = False
         self._listeners: list[Callable[[], None]] = []
         self._sleep = asyncio.sleep  # patched in tests
 
@@ -100,6 +102,9 @@ class KismetEventStream:
         while True:
             connected_at: float | None = None
             try:
+                if not self._seeded:
+                    # Before subscribing, so a live alert is never hidden as a duplicate.
+                    await self._seed()
                 self._ws = await self.client.ws_connect(WS_HEARTBEAT)
                 connected_at = time.monotonic()
                 self.connect_count += 1
@@ -183,3 +188,21 @@ class KismetEventStream:
         )
         if replayed:
             _LOGGER.info("Replayed %s Kismet alerts missed while disconnected", replayed)
+
+    async def _seed(self) -> None:
+        """Load the last hour of alerts into the hub once, without firing events."""
+        since = dt_util.utcnow().timestamp() - ALERT_RATE_WINDOW
+        try:
+            alerts = await self.client.get_alerts_since(since)
+        except KismetError as err:
+            _LOGGER.debug("Kismet alert history load failed: %s", err)
+            return
+        self._seeded = True
+        seeded = self.hub.async_seed(
+            [
+                a
+                for a in (KismetAlert.from_json(r) for r in alerts if isinstance(r, dict))
+                if a.timestamp >= since
+            ]
+        )
+        _LOGGER.debug("Loaded %s Kismet alerts from the last hour", seeded)

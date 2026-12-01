@@ -103,12 +103,33 @@ class AlertHub:
         if not self._remember(alert.dedup_key):
             return False
 
-        now = dt_util.utcnow().timestamp()
         payload = alert.as_event_data(backfilled=backfilled)
         self.hass.bus.async_fire(
             EVENT_KISMET_ALERT, {"entry_id": self.entry_id, **payload}
         )
+        self._record(alert)
+        self._notify(alert, payload)
+        return True
 
+    @callback
+    def async_seed(self, alerts: list[KismetAlert]) -> int:
+        """Load recent history at startup without firing events.
+
+        Restores the alert rate and any still-open active windows after a restart or
+        reload, and marks the alerts as seen so a later backfill skips them.
+        """
+        seeded = 0
+        for alert in sorted(alerts, key=lambda a: a.timestamp):
+            if self._remember(alert.dedup_key):
+                self._record(alert)
+                seeded += 1
+        if seeded:
+            self._notify(None, None)
+        return seeded
+
+    def _record(self, alert: KismetAlert) -> None:
+        """Update counters, rate and active windows for a new alert."""
+        now = dt_util.utcnow().timestamp()
         self.total += 1
         if self.last_alert is None or alert.timestamp >= self.last_alert.timestamp:
             self.last_alert = alert
@@ -126,9 +147,6 @@ class AlertHub:
             if until > state.until:
                 state.until = until
                 self._schedule_clear(name, until - now)
-
-        self._notify(alert, payload)
-        return True
 
     def _schedule_clear(self, name: str, delay: float) -> None:
         state = self.groups[name]
