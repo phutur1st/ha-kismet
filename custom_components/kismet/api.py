@@ -7,6 +7,7 @@ The API key is only ever sent in the ``KISMET`` cookie header, never in a URL.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 import json
 import re
 from typing import Any
@@ -29,7 +30,12 @@ DEVICE_FIELDS = [
     "kismet.device.base.last_time",
     # Per-datasource signal, for rough location.
     "kismet.device.base.seenby",
+    # Device key, for the readonly per-device pcap stream.
+    "kismet.device.base.key",
 ]
+PATH_DEVICE_PCAP = "/devices/pcap/by-key/{key}/packets.pcapng"
+_DEVICE_KEY = re.compile(r"^[0-9A-Fa-f]{16}_[0-9A-Fa-f]{12}$")
+STREAM_CHUNK = 64 * 1024
 PATH_EVENTBUS = "/eventbus/events.ws"
 
 # Admin-role endpoints (0.3.0). KismetAdminClient has one method per path and nothing
@@ -184,6 +190,46 @@ class KismetClient:
         if not isinstance(data, list):
             raise KismetNotKismetError("devices by-mac is not a list")
         return [d for d in data if isinstance(d, dict)]
+
+    async def stream_device_pcap(
+        self,
+        key: str,
+        seconds: float,
+        sink: Callable[[bytes], Awaitable[None]],
+        *,
+        max_bytes: int,
+    ) -> int:
+        """Stream a device's live packets as pcapng into ``sink`` for ``seconds``.
+
+        Readonly. The stream never ends by itself; it stops at the deadline or at
+        ``max_bytes``. Returns the number of bytes written.
+        """
+        if not _DEVICE_KEY.match(key):
+            raise ValueError("bad device key")
+        written = 0
+        try:
+            async with asyncio.timeout(seconds):
+                resp = await self._session.get(
+                    f"{self.url}{PATH_DEVICE_PCAP.format(key=key)}",
+                    headers=self._headers,
+                    ssl=self._ssl,
+                    allow_redirects=False,
+                )
+                async with resp:
+                    if resp.status in (401, 403):
+                        raise KismetAuthError(f"HTTP {resp.status}")
+                    if resp.status != 200:
+                        raise KismetConnectionError(f"HTTP {resp.status} for device pcap")
+                    async for chunk in resp.content.iter_chunked(STREAM_CHUNK):
+                        await sink(chunk)
+                        written += len(chunk)
+                        if written >= max_bytes:
+                            break
+        except TimeoutError:
+            pass  # the capture window ended
+        except aiohttp.ClientError as err:
+            raise KismetConnectionError(str(err)) from err
+        return written
 
     async def is_admin_key(self) -> bool:
         """Return True if the key has the Kismet admin role."""

@@ -96,6 +96,8 @@ class FakeKismet:
         self.admin_calls: list[tuple] = []
         self.admin_error: Exception | None = None
         self.snapshot_delay = 0.0
+        # Readonly device pcap streams: key -> chunks; ("stream", key, seconds) calls.
+        self.pcap_chunks: dict[str, list[bytes]] = {}
         self.sockets: list[FakeWebSocket] = []
         self.ws_errors: list[Exception] = []
         self.status_error: Exception | None = None
@@ -153,6 +155,16 @@ class FakeKismet:
         base = f"/data/captures/{label}"
         return {"label": label, "pre_path": f"{base}/pre.pcapng", "post_path": f"{base}/post.pcapng"}
 
+    async def stream_device_pcap(
+        self, key: str, seconds: float, sink: Any, *, max_bytes: int
+    ) -> int:
+        self.admin_calls.append(("stream", key, seconds))
+        written = 0
+        for chunk in self.pcap_chunks.get(key, []):
+            await sink(chunk)
+            written += len(chunk)
+        return written
+
     async def ws_connect(self, heartbeat: float) -> FakeWebSocket:
         if self.ws_errors:
             raise self.ws_errors.pop(0)
@@ -185,6 +197,7 @@ def kismet() -> Generator[FakeKismet]:
         ),
         patch(f"{target}.get_alerts_since", side_effect=fake.get_alerts_since),
         patch(f"{target}.get_devices_by_mac", side_effect=fake.get_devices_by_mac),
+        patch(f"{target}.stream_device_pcap", side_effect=fake.stream_device_pcap),
         patch(f"{target}.is_admin_key", side_effect=fake.is_admin_key),
         patch(f"{target}.ws_connect", side_effect=fake.ws_connect),
         patch(

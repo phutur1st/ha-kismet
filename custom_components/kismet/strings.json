@@ -269,6 +269,10 @@
         "config_entry_id": {
           "name": "Kismet server",
           "description": "Only needed with more than one Kismet server."
+        },
+        "mac": {
+          "name": "Copy transmitters",
+          "description": "Up to 4 MACs whose live traffic during the capture window is also saved to HA's media folder (media/kismet/<label>/). With an incident this is its transmitters."
         }
       }
     },

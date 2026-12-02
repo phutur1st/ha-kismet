@@ -43,6 +43,11 @@ capture:
       example: test-burst-1
       selector:
         text:
+    mac:
+      example: "02:00:00:00:00:66"
+      selector:
+        text:
+          multiple: true
     post_seconds:
       default: 30
       selector:

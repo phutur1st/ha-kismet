@@ -79,6 +79,8 @@ CAPTURE_SCHEMA = vol.Schema(
         # Optional: follow this incident (lock its follower radio) and label the
         # capture with it. Can't be combined with datasource/channel.
         vol.Exclusive(ATTR_INCIDENT, "target"): vol.All(cv.string, vol.Length(min=1, max=40)),
+        # Optional: also copy these transmitters' traffic into HA's media folder.
+        vol.Optional(ATTR_MAC): vol.All(cv.ensure_list, vol.Length(max=4), [_mac]),
         # Optional: lock this datasource on this channel first.
         vol.Inclusive(ATTR_DATASOURCE, "lock"): cv.string,
         vol.Inclusive(ATTR_CHANNEL, "lock"): vol.All(cv.string, vol.Length(min=1, max=16)),
@@ -157,7 +159,11 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 )
             )
         return await _run(
-            control.capture(call.data.get(ATTR_LABEL), call.data[ATTR_POST_SECONDS])
+            control.capture(
+                call.data.get(ATTR_LABEL),
+                call.data[ATTR_POST_SECONDS],
+                macs=call.data.get(ATTR_MAC),
+            )
         )
 
     async def watch(call: ServiceCall, *, add: bool) -> None:

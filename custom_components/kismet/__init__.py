@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import logging
+from pathlib import Path
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
@@ -163,6 +164,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: KismetConfigEntry) -> bo
                 BAND_24: str(options.get(CONF_FOLLOWER_24, DEFAULT_FOLLOWER_24)),
                 BAND_5: str(options.get(CONF_FOLLOWER_5, DEFAULT_FOLLOWER_5)),
             },
+            reader=client,
+            media_dir=Path(hass.config.media_dirs.get("local") or hass.config.path("media")),
         )
         await entry.runtime_data.control.async_start()
 

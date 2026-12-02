@@ -11,7 +11,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 import logging
+from pathlib import Path
 import re
+import shutil
+import time
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
@@ -21,7 +24,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .alerts import AlertHub
-from .api import KismetAdminClient, KismetError, valid_label
+from .api import KismetAdminClient, KismetClient, KismetError, valid_label
 from .const import (
     DEFAULT_CAPTURE_SECONDS,
     DOMAIN,
@@ -41,6 +44,12 @@ _LOGGER = logging.getLogger(__name__)
 STORAGE_VERSION = 1
 _CHANNEL_NUMBER = re.compile(r"^(\d+)")
 _LABEL_JUNK = re.compile(r"[^A-Za-z0-9_-]+")
+
+# Copies of a capture's transmitter traffic in HA's media folder (readonly streams).
+MEDIA_SUBDIR = "kismet"
+MAX_STREAMS = 4
+MAX_STREAM_BYTES = 100 * 1024 * 1024
+MEDIA_RETENTION = 14 * 24 * 3600
 
 BAND_24 = "2.4"
 BAND_5 = "5"
@@ -103,10 +112,15 @@ class KismetControl:
         *,
         follow: bool,
         followers: dict[str, str],
+        reader: KismetClient | None = None,
+        media_dir: Path | None = None,
     ) -> None:
         self.hass = hass
         self.entry = entry
         self.admin = admin
+        # Readonly client and folder for copying captured traffic into HA.
+        self.reader = reader
+        self.media_dir = media_dir
         self.hub = hub
         self.coordinator = coordinator
         self.follow = follow
@@ -261,8 +275,13 @@ class KismetControl:
         *,
         reason: str = "manual",
         incident_id: str | None = None,
+        macs: list[str] | None = None,
     ) -> dict[str, Any]:
-        """Save Kismet's packet ring plus the next ``post_seconds`` on the server."""
+        """Save Kismet's packet ring plus the next ``post_seconds`` on the server.
+
+        With ``macs``, the same window of those transmitters' live traffic is also
+        copied into HA's media folder (``media/kismet/<label>/<mac>.pcapng``).
+        """
         label = label or make_label(incident_id or reason)
         if not valid_label(label):
             raise ControlError(
@@ -272,10 +291,16 @@ class KismetControl:
         if self._capture_lock.locked():
             raise ControlError("A capture is already running")
         async with self._capture_lock:
+            copies = self.hass.async_create_task(
+                self._copy_streams(label, list(macs or [])[:MAX_STREAMS], post_seconds),
+                f"kismet copy {label}",
+            )
             try:
                 result = await self.admin.snapshot(label, post_seconds)
             except KismetError as err:
+                copies.cancel()
                 raise ControlError(f"Kismet could not take the capture: {err}") from err
+            ha_files = await copies
         info = {
             "label": result.get("label", label),
             "pre_path": result.get("pre_path"),
@@ -283,6 +308,7 @@ class KismetControl:
             "post_seconds": post_seconds,
             "reason": reason,
             "incident_id": incident_id,
+            "ha_files": ha_files,
             "time": dt_util.utcnow().isoformat(),
         }
         self.last_capture = info
@@ -319,8 +345,73 @@ class KismetControl:
         self._followed.add(incident.id)
         await self._follow(incident.id, incident.channels, lock_seconds=MAX_LOCK_DURATION)
         return await self.capture(
-            post_seconds=post_seconds, reason=reason, incident_id=incident.id
+            post_seconds=post_seconds,
+            reason=reason,
+            incident_id=incident.id,
+            macs=list(incident.transmitters),
         )
+
+    # -- copies into HA --------------------------------------------------------------
+
+    async def _copy_streams(self, label: str, macs: list[str], seconds: int) -> list[str]:
+        """Record each transmitter's live pcap stream for ``seconds``. Best effort."""
+        if not macs or self.reader is None or self.media_dir is None:
+            return []
+        folder = self.media_dir / MEDIA_SUBDIR / label
+        await self.hass.async_add_executor_job(self._prepare_media, folder)
+        results = await asyncio.gather(
+            *(self._copy_one(folder, mac, seconds) for mac in macs),
+            return_exceptions=True,
+        )
+        files: list[str] = []
+        for mac, result in zip(macs, results, strict=True):
+            if isinstance(result, BaseException):
+                _LOGGER.warning("Could not copy %s traffic for %s: %s", mac, label, result)
+            elif result:
+                files.append(result)
+        return files
+
+    async def _copy_one(self, folder: Path, mac: str, seconds: int) -> str | None:
+        assert self.reader is not None
+        devices = await self.reader.get_devices_by_mac(mac)
+        key = next(
+            (
+                str(d["kismet.device.base.key"])
+                for d in devices
+                if d.get("kismet.device.base.key")
+                and str(d.get("kismet.device.base.phyname", "IEEE802.11")) == "IEEE802.11"
+            ),
+            None,
+        )
+        if key is None:
+            return None
+        path = folder / f"{mac.replace(':', '').lower()}.pcapng"
+        handle = await self.hass.async_add_executor_job(path.open, "wb")
+        try:
+
+            async def sink(chunk: bytes) -> None:
+                await self.hass.async_add_executor_job(handle.write, chunk)
+
+            written = await self.reader.stream_device_pcap(
+                key, seconds, sink, max_bytes=MAX_STREAM_BYTES
+            )
+        finally:
+            await self.hass.async_add_executor_job(handle.close)
+        if not written:
+            await self.hass.async_add_executor_job(path.unlink, True)
+            return None
+        return str(path)
+
+    @staticmethod
+    def _prepare_media(folder: Path) -> None:
+        """Create the capture folder and drop copies older than the retention."""
+        root = folder.parent
+        root.mkdir(parents=True, exist_ok=True)
+        cutoff = time.time() - MEDIA_RETENTION
+        for old in root.iterdir():
+            if old.is_dir() and old.stat().st_mtime < cutoff:
+                shutil.rmtree(old, ignore_errors=True)
+        folder.mkdir(exist_ok=True)
 
     # -- MAC watch -------------------------------------------------------------------
 
@@ -361,15 +452,25 @@ class KismetControl:
         self._followed.add(incident_id)
         self.entry.async_create_task(
             self.hass,
-            self._auto_follow(incident_id, list(payload.get("channels") or [])),
+            self._auto_follow(
+                incident_id,
+                list(payload.get("channels") or []),
+                list(payload.get("transmitters") or [payload.get("transmitter")]),
+            ),
             f"kismet follow {incident_id}",
         )
 
-    async def _auto_follow(self, incident_id: str, channels: list[str]) -> None:
+    async def _auto_follow(
+        self, incident_id: str, channels: list[str], macs: list[str]
+    ) -> None:
         # Held until the incident closes; the maximum is only a safety net.
         await self._follow(incident_id, channels, lock_seconds=MAX_LOCK_DURATION)
         try:
-            await self.capture(reason="incident", incident_id=incident_id)
+            await self.capture(
+                reason="incident",
+                incident_id=incident_id,
+                macs=[m for m in macs if m and ":" in m],
+            )
         except ControlError as err:
             _LOGGER.warning("Capture for incident %s failed: %s", incident_id, err)
 

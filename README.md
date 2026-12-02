@@ -253,12 +253,35 @@ N seconds, at most 60, as `pre.pcapng` and `post.pcapng` in
 |---|---|
 | `kismet.lock_channel` | `datasource` (name, e.g. `fhd-5`), `channel`, `duration` (30–3600 s, default 600) |
 | `kismet.resume_hop` | `datasource` |
-| `kismet.capture` | `label` (optional), `post_seconds` (1–60, default 30). Optionally either `incident_id` (follow that open incident: lock its follower radio and label the capture with it; only captures if it has closed) or `datasource` + `channel` to lock first. Returns the file paths as a response. |
+| `kismet.capture` | `label` (optional), `post_seconds` (1–60, default 30), `mac` (up to 4 transmitters to copy into HA, see below). Optionally either `incident_id` (follow that open incident: lock its follower radio and label the capture with it; only captures if it has closed) or `datasource` + `channel` to lock first. Returns the file paths as a response. |
 | `kismet.watch_mac` / `kismet.unwatch_mac` | `mac`, `type` (`found`, `lost` or `both`). Kismet raises DEVICEFOUND/DEVICELOST; the list lasts until Kismet restarts |
 
 Every lock expires. Hopping is restored when the lock ends, when the integration
 unloads, and at startup for any lock an earlier run left behind (recorded in HA
 storage).
+
+### Copies in Home Assistant
+
+Kismet keeps the full snapshot on its own server and has no endpoint to download it.
+So while a capture runs, the integration also records each transmitter's live traffic
+for the same post window, using Kismet's readonly per-device stream
+(`/devices/pcap/by-key/<key>/packets.pcapng`, readonly key). The copies land in HA's
+media folder:
+
+```text
+<media>/kismet/<label>/<mac>.pcapng
+```
+
+- Captures for an incident (button, notification, Follow incidents, or `incident_id`)
+  copy all of its `transmitters`; `kismet.capture` copies the MACs in `mac`.
+- Up to 4 transmitters and 100 MB per file. Folders older than 14 days are removed at
+  the next capture.
+- The paths are in the action response, the `kismet_capture` event and the Last capture
+  sensor as `ha_files`.
+- The copy only has traffic from the trigger onward. The minutes before it are only in
+  the server snapshot (`pre.pcapng`).
+- HA's media browser doesn't list `.pcapng` files. Get them from the media folder on the
+  host (for a container install, the folder mounted at `/media`).
 
 ### Entities (only with an admin key)
 
@@ -293,6 +316,7 @@ data:
   post_seconds: 30
   reason: incident          # incident / button / manual
   incident_id: 9041b2e6075f-1796216141
+  ha_files: [/media/kismet/9041b2e6075f-1796216141-20261202-135500/9041b2e6075f.pcapng]
 ```
 
 ## Development

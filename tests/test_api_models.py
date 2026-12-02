@@ -207,3 +207,25 @@ def test_device_channel_picks_latest_wifi() -> None:
     ]
     assert device_channel(devices) == ("149", 5745.0)
     assert device_channel([]) is None
+
+
+async def test_device_pcap_stream(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Readonly stream: cookie only, written through the sink, bad keys refused."""
+    key = "4202770D00000000_020000000066"
+    aioclient_mock.get(
+        f"{TEST_URL}/devices/pcap/by-key/{key}/packets.pcapng", content=b"pcapng-bytes"
+    )
+    client = KismetClient(async_get_clientsession(hass), TEST_URL, TEST_KEY)
+    got: list[bytes] = []
+
+    async def sink(chunk: bytes) -> None:
+        got.append(chunk)
+
+    assert await client.stream_device_pcap(key, 5, sink, max_bytes=1000) == 12
+    assert b"".join(got) == b"pcapng-bytes"
+    _, _, _, headers = aioclient_mock.mock_calls[0]
+    assert headers == {"Cookie": f"KISMET={TEST_KEY}"}
+    with pytest.raises(ValueError):
+        await client.stream_device_pcap("../../auth", 5, sink, max_bytes=1000)

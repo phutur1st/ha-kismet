@@ -386,3 +386,43 @@ async def test_capture_for_a_named_incident(
     with pytest.raises(ServiceValidationError):
         await call(hass, "capture", {"incident_id": first, "label": "x"}, return_response=True)
     assert await hass.config_entries.async_unload(admin_entry.entry_id)
+
+
+async def test_capture_copies_transmitter_traffic_into_media(
+    hass: HomeAssistant, kismet: FakeKismet, admin_entry: MockConfigEntry,
+    frozen: FrozenDateTimeFactory, tmp_path,
+) -> None:
+    """With an incident, its transmitters' live pcap lands in media/kismet/<label>/."""
+    hass.config.media_dirs = {"local": str(tmp_path)}
+    key = "4202770D00000000_020000000066"
+    kismet.devices[ATTACKER] = [
+        {"kismet.device.base.phyname": "IEEE802.11", "kismet.device.base.key": key}
+    ]
+    kismet.pcap_chunks[key] = [b"\x0a\x0d\x0d\x0a", b"packets"]
+    # An old copy past the retention is pruned on the next capture.
+    old = tmp_path / "kismet" / "old-capture"
+    old.mkdir(parents=True)
+    import os
+    os.utime(old, (0, 0))
+
+    await setup(hass, admin_entry)
+    incidents = async_capture_events(hass, "kismet_incident")
+    await push(hass, kismet, alert_frame(
+        "DEAUTHFLOOD", severity=15, hash=1, channel="40", transmitter_mac=ATTACKER
+    ))
+    incident_id = incidents[-1].data["incident_id"]
+    result = await call(hass, "capture", {"incident_id": incident_id, "post_seconds": 5},
+                        return_response=True)
+
+    assert ("stream", key, 5) in kismet.admin_calls
+    copy = tmp_path / "kismet" / result["label"] / "020000000066.pcapng"
+    assert result["ha_files"] == [str(copy)]
+    assert copy.read_bytes() == b"\x0a\x0d\x0d\x0apackets"
+    assert not old.exists()
+
+    # A transmitter Kismet has no device for, or no traffic: no file, capture still fine.
+    result = await call(hass, "capture", {"mac": ["02:00:00:00:00:77"], "label": "nothing"},
+                        return_response=True)
+    assert result["ha_files"] == []
+    assert result["pre_path"].endswith("nothing/pre.pcapng")
+    assert await hass.config_entries.async_unload(admin_entry.entry_id)
