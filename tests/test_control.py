@@ -426,3 +426,32 @@ async def test_capture_copies_transmitter_traffic_into_media(
     assert result["ha_files"] == []
     assert result["pre_path"].endswith("nothing/pre.pcapng")
     assert await hass.config_entries.async_unload(admin_entry.entry_id)
+
+
+async def test_last_capture_survives_restart(
+    hass: HomeAssistant, kismet: FakeKismet, admin_entry: MockConfigEntry
+) -> None:
+    """The Last capture sensor comes back after a restart with its files."""
+    from homeassistant.core import State
+    from pytest_homeassistant_custom_component.common import mock_restore_cache
+
+    admin_entry.add_to_hass(hass)
+    registry = er.async_get(hass)
+    entity = registry.async_get_or_create(
+        "sensor", DOMAIN, f"{admin_entry.entry_id}:server:last_capture",
+        config_entry=admin_entry,
+    )
+    mock_restore_cache(hass, [State(entity.entity_id, "2026-12-02T15:06:24+00:00", {
+        "label": "ha-033-share-test",
+        "pre_path": "/data/captures/ha-033-share-test/pre.pcapng",
+        "ha_files": ["/media/kismet/ha-033-share-test/9041b2e6075f.pcapng"],
+        "friendly_name": "ignored",
+    })])
+    assert await hass.config_entries.async_setup(admin_entry.entry_id)
+    await hass.async_block_till_done()
+    state = hass.states.get(entity.entity_id)
+    assert state.state == "2026-12-02T15:06:24+00:00"
+    assert state.attributes["label"] == "ha-033-share-test"
+    assert state.attributes["ha_files"] == ["/media/kismet/ha-033-share-test/9041b2e6075f.pcapng"]
+    assert admin_entry.runtime_data.control.last_capture["label"] == "ha-033-share-test"
+    assert await hass.config_entries.async_unload(admin_entry.entry_id)

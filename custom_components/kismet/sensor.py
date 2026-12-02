@@ -13,6 +13,8 @@ from homeassistant.components.sensor import (
 from homeassistant.const import EntityCategory, UnitOfInformation
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.util import dt as dt_util
 
 from . import KismetConfigEntry
 from .entity import KismetServerEntity, KismetSourceEntity, new_source_uuids
@@ -147,8 +149,8 @@ class KismetOpenIncidentsSensor(KismetServerEntity, SensorEntity):
         }
 
 
-class KismetLastCaptureSensor(KismetServerEntity, SensorEntity):
-    """When the last packet capture was taken, with its files."""
+class KismetLastCaptureSensor(KismetServerEntity, SensorEntity, RestoreEntity):
+    """When the last packet capture was taken, with its files (kept over restarts)."""
 
     _attr_device_class = SensorDeviceClass.TIMESTAMP
     _attr_icon = "mdi:record-rec"
@@ -160,6 +162,16 @@ class KismetLastCaptureSensor(KismetServerEntity, SensorEntity):
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
+        if self._control.last_capture is None and (old := await self.async_get_last_state()):
+            when = dt_util.parse_datetime(old.state)
+            if when is not None:
+                attrs = {
+                    k: v
+                    for k, v in old.attributes.items()
+                    if k in ("label", "pre_path", "post_path", "post_seconds", "reason",
+                             "incident_id", "ha_files")
+                }
+                self._control.last_capture = {**attrs, "time": when.isoformat()}
         self.async_on_remove(self._control.async_add_listener(self.async_write_ha_state))
 
     @property
