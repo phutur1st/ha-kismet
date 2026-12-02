@@ -60,6 +60,8 @@ class Incident:
     own_network: bool = False
     location: Location | None = None
     last_text: str = ""
+    # Why the latest "escalated" fired: "severity" or "own_network".
+    escalation: str | None = None
     cancel: CALLBACK_TYPE | None = None
 
     @property
@@ -67,8 +69,12 @@ class Incident:
         """Highest severity so far, as text."""
         return severity_text(self.severity_level)
 
-    def add(self, alert: KismetAlert) -> bool:
-        """Merge an alert. Returns True if the highest severity rose."""
+    def add(self, alert: KismetAlert) -> str | None:
+        """Merge an alert. Returns the reason to escalate, if any.
+
+        ``severity`` when the highest severity rose, ``own_network`` when the incident
+        first involves one of your BSSIDs.
+        """
         self.count += 1
         if alert.timestamp:
             self.first = min(self.first, alert.timestamp)
@@ -86,13 +92,20 @@ class Incident:
                 self.targets.append(mac)
         if alert.channel and alert.channel not in self.channels:
             self.channels.append(alert.channel)
+        became_own = alert.own_network and not self.own_network
         self.own_network = self.own_network or alert.own_network
         if alert.location is not None:
             self.location = alert.location
         self.last_text = alert.text
         rose = alert.severity_level > self.severity_level
         self.severity_level = max(self.severity_level, alert.severity_level)
-        return rose
+        if rose:
+            self.escalation = "severity"
+        elif became_own:
+            self.escalation = "own_network"
+        else:
+            return None
+        return self.escalation
 
     def as_event_data(self) -> dict[str, Any]:
         """Summary for the bus event, event entity and open-incidents sensor."""
@@ -109,6 +122,7 @@ class Incident:
             "targets": list(self.targets),
             "channels": list(self.channels),
             "own_network": self.own_network,
+            "escalation": self.escalation,
             "location": loc.label if loc else None,
             "location_margin_db": loc.margin_db if loc else None,
             "signals": dict(loc.signals) if loc else None,
@@ -261,9 +275,10 @@ class AlertHub:
             incident = Incident(id=f"{short}-{int(ts)}", key=key, first=ts, last=ts)
             self.incidents[key] = incident
             incident.add(alert)
+            incident.escalation = None  # the first alert opens, it doesn't escalate
             return incident, INCIDENT_OPENED
-        rose = incident.add(alert)
-        return incident, INCIDENT_ESCALATED if rose else None
+        reason = incident.add(alert)
+        return incident, INCIDENT_ESCALATED if reason else None
 
     def _fire_incident(
         self, phase: str, incident: Incident, *, backfilled: bool = False

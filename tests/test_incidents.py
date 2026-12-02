@@ -250,3 +250,29 @@ async def test_options_validate_bssids_and_zones(
     assert config_entry.options[CONF_OWN_ONLY_ALERTS] == ["BEACONRATE", "CHANCHANGE"]
     assert config_entry.options[CONF_SENSOR_ZONES] == "u6l: server end"
     assert config_entry.runtime_data.stream.zones == {"u6l": "server end"}
+
+
+async def test_incident_escalates_when_it_reaches_own_network(
+    hass: HomeAssistant, kismet: FakeKismet, frozen: FrozenDateTimeFactory
+) -> None:
+    """Same severity, but now about your AP: escalate so a push rule can act."""
+    entry = entry_with(**{CONF_OWN_BSSIDS: [OWN]})
+    await setup(hass, entry)
+    incidents = async_capture_events(hass, "kismet_incident")
+    await push(hass, kismet, alert_frame(
+        "DEAUTHFLOOD", severity=10, transmitter_mac=ATTACKER, dest_mac=NEIGHBOR
+    ))
+    await push(hass, kismet, alert_frame(
+        "DEAUTHFLOOD", severity=10, hash=2, transmitter_mac=ATTACKER, dest_mac=OWN
+    ))
+    await push(hass, kismet, alert_frame(
+        "DEAUTHFLOOD", severity=10, hash=3, transmitter_mac=ATTACKER, dest_mac=OWN
+    ))
+    await push(hass, kismet, alert_frame(
+        "DEAUTHFLOOD", severity=15, hash=4, transmitter_mac=ATTACKER, dest_mac=OWN
+    ))
+    assert [(e.data["phase"], e.data["own_network"], e.data["escalation"]) for e in incidents] == [
+        ("opened", False, None),
+        ("escalated", True, "own_network"),
+        ("escalated", True, "severity"),
+    ]

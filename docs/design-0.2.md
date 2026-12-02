@@ -62,7 +62,7 @@ Incident record:
 Bus event `kismet_incident`, with a `phase` field:
 
 - `opened`: on the first alert.
-- `escalated`: when the highest severity rises.
+- `escalated`: when the highest severity rises, or (0.2.2) when the incident first involves one of your BSSIDs. The `escalation` field says which.
 - `closed`: after the gap, carrying the final summary.
 
 Each alert still fires `kismet_alert` as before, now with an extra `incident_id`.

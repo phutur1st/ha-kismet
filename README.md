@@ -143,7 +143,8 @@ Alerts from one transmitter belong to one incident until it has been quiet for t
 incident gap. `kismet_incident` fires with `phase`:
 
 - `opened` on its first alert,
-- `escalated` when its highest severity rises,
+- `escalated` when its highest severity rises, or when it first involves one of your
+  own BSSIDs (`escalation` says which: `severity` or `own_network`),
 - `closed` after the gap, with the final summary.
 
 ```yaml
@@ -162,6 +163,7 @@ data:
   targets: ["02:00:00:00:00:C1"]   # dest/other MACs, broadcast left out, up to 10
   channels: ["11"]
   own_network: false
+  escalation: null          # on escalated: severity / own_network
   location: bedroom end
   location_margin_db: 9.0
   signals: {"fhd2-5": -51, "u6l-5": -60}
