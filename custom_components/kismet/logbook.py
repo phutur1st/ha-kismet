@@ -13,11 +13,14 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from homeassistant.components.logbook import LOGBOOK_ENTRY_MESSAGE, LOGBOOK_ENTRY_NAME
 from homeassistant.core import Event, HomeAssistant, callback
 
 from .const import DOMAIN, EVENT_KISMET_ALERT, EVENT_KISMET_INCIDENT
 
+# homeassistant.components.logbook's LOGBOOK_ENTRY_NAME / _MESSAGE, written out so this
+# platform doesn't import the logbook integration.
+LOGBOOK_ENTRY_NAME = "name"
+LOGBOOK_ENTRY_MESSAGE = "message"
 SEP = " · "
 MAX_LISTED = 4
 
