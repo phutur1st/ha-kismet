@@ -5,12 +5,14 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Generator
 import copy
+from datetime import UTC, datetime
 import json
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import aiohttp
+from freezegun.api import FrozenDateTimeFactory
 import pytest
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -19,6 +21,8 @@ from custom_components.kismet.const import DOMAIN
 FIXTURES = Path(__file__).parent / "fixtures"
 TEST_URL = "http://192.0.2.10:2501"
 TEST_KEY = "test-readonly-key"
+ALERT_TS = 1764590400.123456
+NOW = datetime.fromtimestamp(ALERT_TS + 1, tz=UTC)
 
 
 def load_fixture(name: str) -> Any:
@@ -174,3 +178,10 @@ def mock_setup_entry() -> Generator[AsyncMock]:
         "custom_components.kismet.async_setup_entry", return_value=True
     ) as mock:
         yield mock
+
+
+@pytest.fixture
+def frozen(freezer: FrozenDateTimeFactory) -> FrozenDateTimeFactory:
+    """Clock one second after ALERT_TS."""
+    freezer.move_to(NOW)
+    return freezer

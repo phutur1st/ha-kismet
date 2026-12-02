@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from bisect import bisect_left, insort
 from collections import deque
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 import logging
+from typing import Any
 
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.helpers.event import async_call_later
@@ -16,16 +18,102 @@ from .const import (
     ACTIVE_ANY,
     ACTIVE_GROUPS,
     ALERT_RATE_WINDOW,
+    BROADCAST_MAC,
+    DEFAULT_INCIDENT_GAP,
     EVENT_KISMET_ALERT,
+    EVENT_KISMET_INCIDENT,
+    INCIDENT_CLOSED,
+    INCIDENT_ESCALATED,
+    INCIDENT_OPENED,
     SEVERITY_LEVELS,
 )
-from .models import KismetAlert
+from .location import Location
+from .models import KismetAlert, severity_text
 
 _LOGGER = logging.getLogger(__name__)
 
 DEDUP_SIZE = 512
 
+MAX_TARGETS = 10
+
 type AlertListener = Callable[[KismetAlert | None, dict | None], None]
+type IncidentListener = Callable[[str, dict], None]
+
+
+def _iso(ts: float) -> str:
+    return datetime.fromtimestamp(ts, tz=UTC).isoformat()
+
+
+@dataclass(slots=True)
+class Incident:
+    """Alerts from one transmitter with no gap longer than the incident gap."""
+
+    id: str
+    key: str
+    first: float
+    last: float
+    count: int = 0
+    types: list[str] = field(default_factory=list)
+    severity_level: int = 0
+    targets: list[str] = field(default_factory=list)
+    channels: list[str] = field(default_factory=list)
+    own_network: bool = False
+    location: Location | None = None
+    last_text: str = ""
+    cancel: CALLBACK_TYPE | None = None
+
+    @property
+    def severity(self) -> str:
+        """Highest severity so far, as text."""
+        return severity_text(self.severity_level)
+
+    def add(self, alert: KismetAlert) -> bool:
+        """Merge an alert. Returns True if the highest severity rose."""
+        self.count += 1
+        if alert.timestamp:
+            self.first = min(self.first, alert.timestamp)
+            self.last = max(self.last, alert.timestamp)
+        if alert.header not in self.types:
+            self.types.append(alert.header)
+        for mac in (alert.dest_mac, alert.other_mac):
+            if (
+                mac
+                and mac != BROADCAST_MAC
+                and mac != self.key
+                and mac not in self.targets
+                and len(self.targets) < MAX_TARGETS
+            ):
+                self.targets.append(mac)
+        if alert.channel and alert.channel not in self.channels:
+            self.channels.append(alert.channel)
+        self.own_network = self.own_network or alert.own_network
+        if alert.location is not None:
+            self.location = alert.location
+        self.last_text = alert.text
+        rose = alert.severity_level > self.severity_level
+        self.severity_level = max(self.severity_level, alert.severity_level)
+        return rose
+
+    def as_event_data(self) -> dict[str, Any]:
+        """Summary for the bus event, event entity and open-incidents sensor."""
+        loc = self.location
+        return {
+            "incident_id": self.id,
+            "transmitter": self.key,
+            "types": list(self.types),
+            "count": self.count,
+            "first": _iso(self.first),
+            "last": _iso(self.last),
+            "severity": self.severity,
+            "severity_level": self.severity_level,
+            "targets": list(self.targets),
+            "channels": list(self.channels),
+            "own_network": self.own_network,
+            "location": loc.label if loc else None,
+            "location_margin_db": loc.margin_db if loc else None,
+            "signals": dict(loc.signals) if loc else None,
+            "last_text": self.last_text,
+        }
 
 
 @dataclass(slots=True)
@@ -48,15 +136,24 @@ class AlertHub:
         *,
         window: float,
         min_severity: str,
+        own_bssids: Iterable[str] = (),
+        own_only_alerts: Iterable[str] = (),
+        incident_gap: float = DEFAULT_INCIDENT_GAP,
     ) -> None:
         self.hass = hass
         self.entry_id = entry_id
         self.window = float(window)
         self.min_level = SEVERITY_LEVELS.get(min_severity, 10)
+        self.own_bssids = frozenset(m.upper() for m in own_bssids)
+        self.own_only_alerts = frozenset(h.upper() for h in own_only_alerts)
+        self.incident_gap = float(incident_gap)
         self._listeners: list[AlertListener] = []
+        self._incident_listeners: list[IncidentListener] = []
         self._seen: set[tuple] = set()
         self._seen_order: deque[tuple] = deque()
         self._rate: list[float] = []
+        self._neighbor_rate: list[float] = []
+        self.incidents: dict[str, Incident] = {}
         self.total = 0
         self.last_alert: KismetAlert | None = None
         self.groups: dict[str, ActiveState] = {
@@ -71,6 +168,17 @@ class AlertHub:
         @callback
         def _remove() -> None:
             self._listeners.remove(listener)
+
+        return _remove
+
+    @callback
+    def async_add_incident_listener(self, listener: IncidentListener) -> CALLBACK_TYPE:
+        """Listen for incident phases (phase, payload)."""
+        self._incident_listeners.append(listener)
+
+        @callback
+        def _remove() -> None:
+            self._incident_listeners.remove(listener)
 
         return _remove
 
@@ -97,11 +205,31 @@ class AlertHub:
             names.append(ACTIVE_ANY)
         return names
 
+    def classify(self, alert: KismetAlert) -> KismetAlert:
+        """Mark alerts about your own network, and neighbor noise.
+
+        Off until own BSSIDs are set: without them nothing counts as a neighbor.
+        """
+        own = bool(alert.macs & self.own_bssids)
+        neighbor = (
+            bool(self.own_bssids) and alert.header in self.own_only_alerts and not own
+        )
+        if own == alert.own_network and neighbor == alert.neighbor:
+            return alert
+        return replace(alert, own_network=own, neighbor=neighbor)
+
     @callback
     def async_process(self, alert: KismetAlert, *, backfilled: bool = False) -> bool:
         """Handle one alert. Returns False for duplicates."""
         if not self._remember(alert.dedup_key):
             return False
+
+        alert = self.classify(alert)
+        phase: str | None = None
+        incident: Incident | None = None
+        if not alert.neighbor:
+            incident, phase = self._track_incident(alert)
+            alert = replace(alert, incident_id=incident.id)
 
         payload = alert.as_event_data(backfilled=backfilled)
         self.hass.bus.async_fire(
@@ -109,7 +237,72 @@ class AlertHub:
         )
         self._record(alert)
         self._notify(alert, payload)
+        if incident is not None:
+            if phase is not None:
+                self._fire_incident(phase, incident, backfilled=backfilled)
+            # After the phase event, so an old backfilled incident opens, then closes.
+            self._schedule_close(incident)
         return True
+
+    def _incident_key(self, alert: KismetAlert) -> str:
+        return alert.device_mac or f"header:{alert.header}"
+
+    def _track_incident(self, alert: KismetAlert) -> tuple[Incident, str | None]:
+        """Add the alert to its incident. Returns the incident and the phase to fire."""
+        key = self._incident_key(alert)
+        ts = alert.timestamp or dt_util.utcnow().timestamp()
+        incident = self.incidents.get(key)
+        if incident is not None and ts - incident.last > self.incident_gap:
+            # A late alert after a quiet gap: the old incident is over.
+            self._close(incident)
+            incident = None
+        if incident is None:
+            short = key.replace(":", "").lower()[-12:]
+            incident = Incident(id=f"{short}-{int(ts)}", key=key, first=ts, last=ts)
+            self.incidents[key] = incident
+            incident.add(alert)
+            return incident, INCIDENT_OPENED
+        rose = incident.add(alert)
+        return incident, INCIDENT_ESCALATED if rose else None
+
+    def _fire_incident(
+        self, phase: str, incident: Incident, *, backfilled: bool = False
+    ) -> None:
+        payload = {"phase": phase, **incident.as_event_data(), "backfilled": backfilled}
+        self.hass.bus.async_fire(
+            EVENT_KISMET_INCIDENT, {"entry_id": self.entry_id, **payload}
+        )
+        for listener in list(self._incident_listeners):
+            try:
+                listener(phase, payload)
+            except Exception:  # noqa: BLE001 - one bad listener must not stop the rest
+                _LOGGER.exception("Error in Kismet incident listener")
+
+    def _schedule_close(self, incident: Incident) -> None:
+        if incident.cancel is not None:
+            incident.cancel()
+            incident.cancel = None
+        delay = incident.last + self.incident_gap - dt_util.utcnow().timestamp()
+        if delay <= 0:
+            self._close(incident)
+            return
+
+        @callback
+        def _expire(_now) -> None:
+            incident.cancel = None
+            self._close(incident)
+
+        incident.cancel = async_call_later(self.hass, delay, _expire)
+
+    def _close(self, incident: Incident, *, fire: bool = True) -> None:
+        if incident.cancel is not None:
+            incident.cancel()
+            incident.cancel = None
+        if self.incidents.get(incident.key) is not incident:
+            return
+        del self.incidents[incident.key]
+        if fire:
+            self._fire_incident(INCIDENT_CLOSED, incident)
 
     @callback
     def async_seed(self, alerts: list[KismetAlert]) -> int:
@@ -121,8 +314,19 @@ class AlertHub:
         seeded = 0
         for alert in sorted(alerts, key=lambda a: a.timestamp):
             if self._remember(alert.dedup_key):
+                alert = self.classify(alert)
+                if not alert.neighbor:
+                    incident, _ = self._track_incident(alert)
+                    alert = replace(alert, incident_id=incident.id)
                 self._record(alert)
                 seeded += 1
+        # Incidents still inside their gap stay open; the rest end without an event.
+        now = dt_util.utcnow().timestamp()
+        for incident in list(self.incidents.values()):
+            if incident.last + self.incident_gap <= now:
+                self._close(incident, fire=False)
+            else:
+                self._schedule_close(incident)
         if seeded:
             self._notify(None, None)
         return seeded
@@ -131,6 +335,9 @@ class AlertHub:
         """Update counters, rate and active windows for a new alert."""
         now = dt_util.utcnow().timestamp()
         self.total += 1
+        if alert.neighbor:
+            insort(self._neighbor_rate, min(alert.timestamp, now) if alert.timestamp else now)
+            return
         if self.last_alert is None or alert.timestamp >= self.last_alert.timestamp:
             self.last_alert = alert
         # Rate counts by alert time so a backfilled burst lands where it happened.
@@ -175,10 +382,20 @@ class AlertHub:
         return len(state.hits)
 
     def alert_rate(self) -> int:
-        """Alerts in the last hour."""
+        """Alerts in the last hour, neighbor alerts excluded."""
         cutoff = dt_util.utcnow().timestamp() - ALERT_RATE_WINDOW
         del self._rate[: bisect_left(self._rate, cutoff)]
         return len(self._rate)
+
+    def neighbor_rate(self) -> int:
+        """Neighbor alerts in the last hour."""
+        cutoff = dt_util.utcnow().timestamp() - ALERT_RATE_WINDOW
+        del self._neighbor_rate[: bisect_left(self._neighbor_rate, cutoff)]
+        return len(self._neighbor_rate)
+
+    def open_incidents(self) -> list[Incident]:
+        """Open incidents, newest activity first."""
+        return sorted(self.incidents.values(), key=lambda i: i.last, reverse=True)
 
     @callback
     def async_shutdown(self) -> None:
@@ -187,4 +404,9 @@ class AlertHub:
             if state.cancel is not None:
                 state.cancel()
                 state.cancel = None
+        for incident in self.incidents.values():
+            if incident.cancel is not None:
+                incident.cancel()
+                incident.cancel = None
         self._listeners.clear()
+        self._incident_listeners.clear()

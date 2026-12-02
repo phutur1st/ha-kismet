@@ -25,6 +25,8 @@ DEVICE_FIELDS = [
     "kismet.device.base.channel",
     "kismet.device.base.frequency",
     "kismet.device.base.last_time",
+    # Per-datasource signal, for rough location.
+    "kismet.device.base.seenby",
 ]
 PATH_EVENTBUS = "/eventbus/events.ws"
 

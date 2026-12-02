@@ -54,14 +54,28 @@
           "active_window": "Alert active window",
           "min_severity": "Minimum severity for \"Any alert active\"",
           "expected_sources": "Expected datasources",
-          "source_down_grace": "Grace period before raising a repair"
+          "source_down_grace": "Grace period before raising a repair",
+          "own_bssids": "Own BSSIDs",
+          "own_only_alerts": "Own-only alert types",
+          "incident_gap": "Incident gap",
+          "sensor_zones": "Sensor zones",
+          "location_margin": "Location margin"
         },
         "data_description": {
           "active_window": "How long an alert keeps the \"… active\" binary sensors on.",
           "expected_sources": "A Repairs issue is raised when one of these datasources is missing or not running.",
-          "source_down_grace": "How long a datasource may be down before the issue is raised."
+          "source_down_grace": "How long a datasource may be down before the issue is raised.",
+          "own_bssids": "MAC addresses of your own access points. Leave empty to treat no alert as neighbor noise.",
+          "own_only_alerts": "These alert types only count when they involve one of your BSSIDs. Others are marked as neighbor alerts: they still fire kismet_alert, but don't switch sensors on, open incidents or count toward the alert rate.",
+          "incident_gap": "Alerts from one transmitter belong to the same incident until it has been quiet this long.",
+          "sensor_zones": "One line per sensor host or datasource: `name: zone`, for example `fhd2: bedroom end`. Sensor hosts: {hosts}. Leave empty to turn location off.",
+          "location_margin": "How much stronger the best zone must be heard than the next to name it; otherwise the location is \"between\" them."
         }
       }
+    },
+    "error": {
+      "invalid_mac": "Each BSSID must be a MAC address like 90:41:B2:E6:07:5F.",
+      "invalid_zones": "Each line must look like `name: zone`."
     }
   },
   "selector": {
@@ -77,21 +91,50 @@
   },
   "entity": {
     "binary_sensor": {
-      "running": { "name": "{source} running" },
-      "eventbus": { "name": "Eventbus" },
-      "active_evil_twin": { "name": "Evil twin active" },
-      "active_deauth": { "name": "Deauth attack active" },
-      "active_channel_change": { "name": "Channel change active" },
-      "active_any_alert": { "name": "Any alert active" }
+      "running": {
+        "name": "{source} running"
+      },
+      "eventbus": {
+        "name": "Eventbus"
+      },
+      "active_evil_twin": {
+        "name": "Evil twin active"
+      },
+      "active_deauth": {
+        "name": "Deauth attack active"
+      },
+      "active_channel_change": {
+        "name": "Channel change active"
+      },
+      "active_any_alert": {
+        "name": "Any alert active"
+      }
     },
     "sensor": {
-      "devices": { "name": "Devices" },
-      "alert_rate": { "name": "Alert rate" },
-      "started": { "name": "Started" },
-      "memory": { "name": "Memory" },
-      "packets": { "name": "{source} packets" },
-      "channel": { "name": "{source} channel" },
-      "last_error": { "name": "{source} last error" }
+      "devices": {
+        "name": "Devices"
+      },
+      "alert_rate": {
+        "name": "Alert rate"
+      },
+      "started": {
+        "name": "Started"
+      },
+      "memory": {
+        "name": "Memory"
+      },
+      "packets": {
+        "name": "{source} packets"
+      },
+      "channel": {
+        "name": "{source} channel"
+      },
+      "last_error": {
+        "name": "{source} last error"
+      },
+      "open_incidents": {
+        "name": "Open incidents"
+      }
     },
     "event": {
       "alert": {
@@ -100,6 +143,18 @@
           "event_type": {
             "state": {
               "other": "Other"
+            }
+          }
+        }
+      },
+      "incident": {
+        "name": "Incident",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "opened": "Opened",
+              "escalated": "Escalated",
+              "closed": "Closed"
             }
           }
         }

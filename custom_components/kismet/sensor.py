@@ -20,6 +20,8 @@ from .entity import KismetServerEntity, KismetSourceEntity, new_source_uuids
 PARALLEL_UPDATES = 0
 
 MAX_STATE_LEN = 255
+# Keeps the attributes well under the recorder's 16 KiB limit.
+MAX_LISTED_INCIDENTS = 10
 
 
 async def async_setup_entry(
@@ -32,6 +34,7 @@ async def async_setup_entry(
         [
             KismetDevicesSensor(entry),
             KismetAlertRateSensor(entry),
+            KismetOpenIncidentsSensor(entry),
             KismetStartedSensor(entry),
             KismetMemorySensor(entry),
         ]
@@ -101,8 +104,45 @@ class KismetAlertRateSensor(KismetServerEntity, SensorEntity):
         last = self._hub.last_alert
         return {
             "total_since_start": self._hub.total,
+            "neighbor_rate": self._hub.neighbor_rate(),
             "last_header": last.header if last else None,
             "last_time": last.time.isoformat() if last else None,
+        }
+
+
+class KismetOpenIncidentsSensor(KismetServerEntity, SensorEntity):
+    """Incidents still inside their gap."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = "incidents"
+
+    def __init__(self, entry: KismetConfigEntry) -> None:
+        super().__init__(entry, "open_incidents")
+        self._hub = entry.runtime_data.hub
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+
+        @callback
+        def _refresh(*_: Any) -> None:
+            self.async_write_ha_state()
+
+        self.async_on_remove(self._hub.async_add_incident_listener(_refresh))
+        self.async_on_remove(self._hub.async_add_listener(_refresh))
+
+    @property
+    def native_value(self) -> int:
+        return len(self._hub.incidents)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        incidents = self._hub.open_incidents()[:MAX_LISTED_INCIDENTS]
+        return {
+            "incidents": [
+                {k: v for k, v in i.as_event_data().items() if k != "last_text"}
+                for i in incidents
+            ],
+            "gap_seconds": int(self._hub.incident_gap),
         }
 
 

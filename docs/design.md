@@ -29,7 +29,7 @@ references are given so the next version bump can be re-checked quickly.
 | `/datasource/all_sources.json` | `datasourcetracker.cc:655` | per-source entities (poll) |
 | `/alerts/definitions.json` | `alertracker.cc:97` | event entity `event_types` (once at setup) |
 | `/alerts/last-time/<ts>/alerts.json` | `alertracker.cc:126` | backfill alerts missed while the websocket was down |
-| `/devices/by-mac/<mac>/devices.json` (POST `{"fields": [...]}`) | `devicetracker.cc:367` (RO) | channel/frequency for alerts Kismet sends with channel 0 |
+| `/devices/by-mac/<mac>/devices.json` (POST `{"fields": [...]}`) | `devicetracker.cc:367` (RO) | channel/frequency for alerts Kismet sends with channel 0; `seenby` per-source signal for rough location |
 | `/session/check_login` (admin) | `kis_net_beast_httpd.cc:268` | config flow: refuse admin keys for v1 |
 | `/eventbus/events.ws` (websocket) | `eventbus.cc:60` | live alerts |
 
@@ -180,6 +180,8 @@ from `/alerts/last-time/<now-3600>/alerts.json` *before* subscribing. These aler
 alert rate, the active windows and the dedup set, but fire no events, so a reload neither
 resets **Alert rate** to 0 nor replays alerts into automations. Loading before subscribing
 means a live alert can't be swallowed as a duplicate of the history.
+
+**0.2: neighbor filter, incidents, location.** See [design-0.2.md](design-0.2.md).
 
 ## 5. Flows
 

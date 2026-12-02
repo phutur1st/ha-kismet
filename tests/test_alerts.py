@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 
 import aiohttp
 from freezegun.api import FrozenDateTimeFactory
@@ -22,11 +22,8 @@ from custom_components.kismet.api import KismetAuthError, KismetConnectionError
 from custom_components.kismet.const import CONF_ACTIVE_WINDOW, DOMAIN
 from custom_components.kismet.models import KismetAlert
 
-from .conftest import TEST_KEY, FakeKismet, FakeMessage, load_fixture
+from .conftest import ALERT_TS, TEST_KEY, FakeKismet, FakeMessage, load_fixture
 from .test_init import eid, setup
-
-ALERT_TS = 1764590400.123456
-NOW = datetime.fromtimestamp(ALERT_TS + 1, tz=UTC)
 
 
 def alert_frame(header: str = "APSPOOF", **overrides) -> dict:
@@ -49,12 +46,6 @@ async def drain(hass: HomeAssistant, kismet: FakeKismet) -> None:
 async def push(hass: HomeAssistant, kismet: FakeKismet, frame: dict) -> None:
     kismet.ws.feed(frame)
     await drain(hass, kismet)
-
-
-@pytest.fixture
-def frozen(freezer: FrozenDateTimeFactory) -> FrozenDateTimeFactory:
-    freezer.move_to(NOW)
-    return freezer
 
 
 @pytest.mark.parametrize(
@@ -97,6 +88,12 @@ async def test_alert_fires_bus_event_and_event_entity(
         "timestamp": "2025-12-01T12:00:00.123456+00:00",
         "hash": 3735928559,
         "backfilled": False,
+        "own_network": False,
+        "neighbor": False,
+        "incident_id": "0200000000aa-1764590400",
+        "location": None,
+        "location_margin_db": None,
+        "signals": None,
     }
     assert "APSPOOF rule" in data["text"]
 

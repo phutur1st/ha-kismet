@@ -21,14 +21,23 @@ from .alerts import AlertHub
 from .api import KismetClient, KismetError
 from .const import (
     CONF_ACTIVE_WINDOW,
+    CONF_INCIDENT_GAP,
+    CONF_LOCATION_MARGIN,
     CONF_MIN_SEVERITY,
+    CONF_OWN_BSSIDS,
+    CONF_OWN_ONLY_ALERTS,
+    CONF_SENSOR_ZONES,
     DEFAULT_ACTIVE_WINDOW,
+    DEFAULT_INCIDENT_GAP,
+    DEFAULT_LOCATION_MARGIN,
     DEFAULT_MIN_SEVERITY,
+    DEFAULT_OWN_ONLY_ALERTS,
     DEFAULT_SCAN_INTERVAL,
 )
 from .coordinator import KismetCoordinator, clear_source_issues
 from .entity import server_device_info
 from .eventstream import KismetEventStream
+from .location import parse_zones
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -86,8 +95,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: KismetConfigEntry) -> bo
         entry.entry_id,
         window=float(options.get(CONF_ACTIVE_WINDOW, DEFAULT_ACTIVE_WINDOW)),
         min_severity=str(options.get(CONF_MIN_SEVERITY, DEFAULT_MIN_SEVERITY)),
+        own_bssids=options.get(CONF_OWN_BSSIDS, []),
+        own_only_alerts=options.get(CONF_OWN_ONLY_ALERTS, list(DEFAULT_OWN_ONLY_ALERTS)),
+        incident_gap=float(options.get(CONF_INCIDENT_GAP, DEFAULT_INCIDENT_GAP)),
     )
-    stream = KismetEventStream(hass, entry, client, hub)
+    try:
+        zones = parse_zones(options.get(CONF_SENSOR_ZONES, ""))
+    except ValueError as err:
+        # The options form validates this; only a hand-edited entry gets here.
+        _LOGGER.warning("Ignoring unreadable sensor zone line: %s", err)
+        zones = {}
+    stream = KismetEventStream(
+        hass,
+        entry,
+        client,
+        hub,
+        zones=zones,
+        location_margin=float(options.get(CONF_LOCATION_MARGIN, DEFAULT_LOCATION_MARGIN)),
+    )
     entry.runtime_data = KismetRuntimeData(
         client=client,
         coordinator=coordinator,

@@ -28,10 +28,18 @@ from .api import (
 from .const import (
     CONF_ACTIVE_WINDOW,
     CONF_EXPECTED_SOURCES,
+    CONF_INCIDENT_GAP,
+    CONF_LOCATION_MARGIN,
     CONF_MIN_SEVERITY,
+    CONF_OWN_BSSIDS,
+    CONF_OWN_ONLY_ALERTS,
+    CONF_SENSOR_ZONES,
     CONF_SOURCE_GRACE,
     DEFAULT_ACTIVE_WINDOW,
+    DEFAULT_INCIDENT_GAP,
+    DEFAULT_LOCATION_MARGIN,
     DEFAULT_MIN_SEVERITY,
+    DEFAULT_OWN_ONLY_ALERTS,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_SOURCE_GRACE,
     DOMAIN,
@@ -39,6 +47,8 @@ from .const import (
     MIN_SCAN_INTERVAL,
     SEVERITY_LEVELS,
 )
+from .location import parse_zones
+from .models import normalize_mac
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -229,15 +239,40 @@ class KismetOptionsFlow(OptionsFlow):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """Single options step."""
+        errors: dict[str, str] = {}
         if user_input is not None:
-            return self.async_create_entry(data=user_input)
+            try:
+                user_input[CONF_OWN_BSSIDS] = sorted(
+                    {normalize_mac(m) for m in user_input.get(CONF_OWN_BSSIDS, [])}
+                )
+            except ValueError:
+                errors[CONF_OWN_BSSIDS] = "invalid_mac"
+            user_input[CONF_OWN_ONLY_ALERTS] = sorted(
+                {h.strip().upper() for h in user_input.get(CONF_OWN_ONLY_ALERTS, []) if h.strip()}
+            )
+            zones_text = user_input.get(CONF_SENSOR_ZONES, "") or ""
+            try:
+                parse_zones(zones_text)
+            except ValueError:
+                errors[CONF_SENSOR_ZONES] = "invalid_zones"
+            user_input[CONF_SENSOR_ZONES] = zones_text.strip()
+            if not errors:
+                return self.async_create_entry(data=user_input)
 
-        options = self.config_entry.options
+        options = {**self.config_entry.options, **(user_input or {})}
         current = list(options.get(CONF_EXPECTED_SOURCES, []))
         names: set[str] = set(current)
+        hosts: list[str] = []
+        headers: set[str] = set(DEFAULT_OWN_ONLY_ALERTS)
         runtime = getattr(self.config_entry, "runtime_data", None)
         if runtime is not None and runtime.coordinator.data is not None:
             names.update(s.name for s in runtime.coordinator.data.sources.values())
+            hosts = sorted(h.label for h in runtime.coordinator.data.hosts.values())
+        if runtime is not None:
+            headers.update(runtime.alert_headers)
+        own_only = list(options.get(CONF_OWN_ONLY_ALERTS, DEFAULT_OWN_ONLY_ALERTS))
+        headers.update(own_only)
+        own_bssids = list(options.get(CONF_OWN_BSSIDS, []))
 
         schema = vol.Schema(
             {
@@ -295,6 +330,54 @@ class KismetOptionsFlow(OptionsFlow):
                         mode=selector.NumberSelectorMode.BOX,
                     )
                 ),
+                vol.Optional(CONF_OWN_BSSIDS, default=own_bssids): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=own_bssids,
+                        multiple=True,
+                        custom_value=True,
+                        mode=selector.SelectSelectorMode.LIST,
+                    )
+                ),
+                vol.Optional(CONF_OWN_ONLY_ALERTS, default=own_only): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=sorted(headers),
+                        multiple=True,
+                        custom_value=True,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Required(
+                    CONF_INCIDENT_GAP,
+                    default=options.get(CONF_INCIDENT_GAP, DEFAULT_INCIDENT_GAP),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=30,
+                        max=3600,
+                        step=1,
+                        unit_of_measurement="s",
+                        mode=selector.NumberSelectorMode.BOX,
+                    )
+                ),
+                vol.Optional(
+                    CONF_SENSOR_ZONES, default=options.get(CONF_SENSOR_ZONES, "")
+                ): selector.TextSelector(selector.TextSelectorConfig(multiline=True)),
+                vol.Required(
+                    CONF_LOCATION_MARGIN,
+                    default=options.get(CONF_LOCATION_MARGIN, DEFAULT_LOCATION_MARGIN),
+                ): selector.NumberSelector(
+                    selector.NumberSelectorConfig(
+                        min=1,
+                        max=30,
+                        step=1,
+                        unit_of_measurement="dB",
+                        mode=selector.NumberSelectorMode.BOX,
+                    )
+                ),
             }
         )
-        return self.async_show_form(step_id="init", data_schema=schema)
+        return self.async_show_form(
+            step_id="init",
+            data_schema=schema,
+            errors=errors,
+            description_placeholders={"hosts": ", ".join(hosts) or "none yet"},
+        )

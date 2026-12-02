@@ -6,9 +6,12 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 import ipaddress
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .const import NULL_MAC, SEVERITY_MAP
+
+if TYPE_CHECKING:
+    from .location import Location
 
 _IP_TOKEN = re.compile(r"[0-9A-Fa-f:.]+")
 _SEPARATORS = "-_. "
@@ -218,6 +221,25 @@ def _clean_mac(value: Any) -> str | None:
     return value.upper()
 
 
+def severity_text(level: int) -> str:
+    """Kismet severity as text; unknown values round down to the nearest level."""
+    if level in SEVERITY_MAP:
+        return SEVERITY_MAP[level]
+    lower = [k for k in SEVERITY_MAP if k <= level]
+    return SEVERITY_MAP[max(lower)] if lower else "info"
+
+
+_MAC = re.compile(r"^[0-9A-F]{2}(:[0-9A-F]{2}){5}$")
+
+
+def normalize_mac(value: str) -> str:
+    """``90-41-b2-e6-07-5f`` -> ``90:41:B2:E6:07:5F``. Raises ValueError if not a MAC."""
+    mac = value.strip().upper().replace("-", ":")
+    if not _MAC.match(mac):
+        raise ValueError(value)
+    return mac
+
+
 @dataclass(slots=True, frozen=True)
 class KismetAlert:
     """A Kismet alert (``kismet.alert.*``)."""
@@ -235,6 +257,10 @@ class KismetAlert:
     timestamp: float
     hash: int | None
     channel_from_device: bool = False
+    own_network: bool = False
+    neighbor: bool = False
+    location: Location | None = None
+    incident_id: str | None = None
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> KismetAlert:
@@ -267,11 +293,15 @@ class KismetAlert:
         )
 
     @property
-    def lookup_mac(self) -> str | None:
-        """MAC to look up when Kismet gave no channel (5 GHz beacons carry none)."""
-        if self.channel is not None:
-            return None
+    def device_mac(self) -> str | None:
+        """The transmitter, used for device lookups and incident grouping."""
         return self.transmitter_mac or self.source_mac
+
+    @property
+    def macs(self) -> set[str]:
+        """Every MAC the alert names."""
+        found = (self.transmitter_mac, self.source_mac, self.dest_mac, self.other_mac)
+        return {m for m in found if m}
 
     def with_device_channel(self, channel: str, frequency_mhz: float | None) -> KismetAlert:
         """Copy with the channel taken from the transmitter's device record."""
@@ -284,11 +314,8 @@ class KismetAlert:
 
     @property
     def severity(self) -> str:
-        """Severity as text; unknown values round down to the nearest level."""
-        if self.severity_level in SEVERITY_MAP:
-            return SEVERITY_MAP[self.severity_level]
-        lower = [k for k in SEVERITY_MAP if k <= self.severity_level]
-        return SEVERITY_MAP[max(lower)] if lower else "info"
+        """Severity as text."""
+        return severity_text(self.severity_level)
 
     @property
     def dedup_key(self) -> tuple[Any, ...]:
@@ -320,6 +347,12 @@ class KismetAlert:
             "timestamp": self.time.isoformat(),
             "hash": self.hash,
             "backfilled": backfilled,
+            "own_network": self.own_network,
+            "neighbor": self.neighbor,
+            "incident_id": self.incident_id,
+            "location": self.location.label if self.location else None,
+            "location_margin_db": self.location.margin_db if self.location else None,
+            "signals": dict(self.location.signals) if self.location else None,
         }
 
 

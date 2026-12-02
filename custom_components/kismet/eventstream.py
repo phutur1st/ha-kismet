@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 import contextlib
+from dataclasses import replace
 import json
 import logging
 import random
@@ -26,15 +27,17 @@ from .const import (
     RECONNECT_STABLE,
     WS_HEARTBEAT,
 )
+from .location import locate, source_zones
 from .models import KismetAlert, device_channel
 
 _LOGGER = logging.getLogger(__name__)
 
 # Small overlap so an alert raised right at disconnect time is not lost; dedup drops repeats.
 BACKFILL_OVERLAP = 5.0
-# Device channel lookups are cached per MAC so an alert flood costs one request.
-CHANNEL_CACHE_TTL = 60.0
-CHANNEL_LOOKUP_TIMEOUT = 5.0
+# Device lookups are cached per MAC so an alert flood costs one request.
+DEVICE_CACHE_TTL = 60.0
+DEVICE_LOOKUP_TIMEOUT = 5.0
+DEVICE_CACHE_MAX = 256
 
 
 class KismetEventStream:
@@ -46,11 +49,16 @@ class KismetEventStream:
         entry: ConfigEntry,
         client: KismetClient,
         hub: AlertHub,
+        *,
+        zones: dict[str, str] | None = None,
+        location_margin: float = 6.0,
     ) -> None:
         self.hass = hass
         self.entry = entry
         self.client = client
         self.hub = hub
+        self.zones = zones or {}
+        self.location_margin = float(location_margin)
         self.connected = False
         self.connect_count = 0
         self.last_error: str | None = None
@@ -59,7 +67,7 @@ class KismetEventStream:
         self._ws: aiohttp.ClientWebSocketResponse | None = None
         self._disconnected_at: float | None = None
         self._seeded = False
-        self._channel_cache: dict[str, tuple[float, tuple[str, float | None] | None]] = {}
+        self._device_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
         self._listeners: list[Callable[[], None]] = []
         self._sleep = asyncio.sleep  # patched in tests
 
@@ -150,7 +158,7 @@ class KismetEventStream:
             if msg.type == aiohttp.WSMsgType.TEXT:
                 alert = self.parse_message(msg.data)
                 if alert is not None:
-                    self.hub.async_process(await self._fill_channel(alert))
+                    self.hub.async_process(await self._enrich(alert))
             elif msg.type == aiohttp.WSMsgType.ERROR:
                 raise aiohttp.ClientError(f"websocket error: {ws.exception()}")
             elif msg.type in (
@@ -175,32 +183,61 @@ class KismetEventStream:
             return None
         return KismetAlert.from_json(alert)
 
-    async def _fill_channel(self, alert: KismetAlert) -> KismetAlert:
-        """Fill a missing channel from the transmitter's device record.
+    def _source_zones(self) -> dict[str, tuple[str, str | None]]:
+        if not self.zones:
+            return {}
+        coordinator = self.entry.runtime_data.coordinator
+        data = coordinator.data
+        if data is None:
+            return {}
+        return source_zones(data.sources, data.host_of, data.hosts, self.zones)
 
-        Kismet takes an alert's channel from the beacon's DS Parameter Set tag, which 5 GHz
-        beacons usually omit, so those alerts arrive with channel 0. Best effort: any error
-        leaves the alert as it was.
-        """
-        mac = alert.lookup_mac
-        if mac is None:
-            return alert
+    async def _devices(self, mac: str) -> list[dict[str, Any]] | None:
+        """The transmitter's device records, cached per MAC. None if the lookup failed."""
         now = dt_util.utcnow().timestamp()
-        cached = self._channel_cache.get(mac)
-        if cached is not None and now - cached[0] < CHANNEL_CACHE_TTL:
-            found = cached[1]
-        else:
-            try:
-                async with asyncio.timeout(CHANNEL_LOOKUP_TIMEOUT):
-                    devices = await self.client.get_devices_by_mac(mac)
-            except (KismetError, TimeoutError) as err:
-                _LOGGER.debug("Kismet device lookup for %s failed: %s", mac, err)
-                return alert
+        cached = self._device_cache.get(mac)
+        if cached is not None and now - cached[0] < DEVICE_CACHE_TTL:
+            return cached[1]
+        try:
+            async with asyncio.timeout(DEVICE_LOOKUP_TIMEOUT):
+                devices = await self.client.get_devices_by_mac(mac)
+        except (KismetError, TimeoutError) as err:
+            _LOGGER.debug("Kismet device lookup for %s failed: %s", mac, err)
+            return None
+        if len(self._device_cache) > DEVICE_CACHE_MAX:
+            self._device_cache.clear()
+        self._device_cache[mac] = (now, devices)
+        return devices
+
+    async def _enrich(self, alert: KismetAlert) -> KismetAlert:
+        """Add what the transmitter's device record knows. Best effort.
+
+        - Channel: Kismet takes an alert's channel from the beacon's DS Parameter Set
+          tag, which 5 GHz beacons usually omit, so those alerts arrive with channel 0.
+        - Location: which sensor zone hears the transmitter best (when zones are set).
+
+        Neighbor alerts are skipped; they are noise and would cost a request each.
+        """
+        alert = self.hub.classify(alert)
+        mac = alert.device_mac
+        if alert.neighbor or mac is None:
+            return alert
+        zones = self._source_zones()
+        if alert.channel is not None and not zones:
+            return alert
+        devices = await self._devices(mac)
+        if devices is None:
+            return alert
+        if alert.channel is None:
             found = device_channel(devices)
-            if len(self._channel_cache) > 256:
-                self._channel_cache.clear()
-            self._channel_cache[mac] = (now, found)
-        return alert if found is None else alert.with_device_channel(*found)
+            if found is not None:
+                alert = alert.with_device_channel(*found)
+        if zones:
+            at = alert.timestamp or dt_util.utcnow().timestamp()
+            alert = replace(
+                alert, location=locate(devices, zones, at, self.location_margin)
+            )
+        return alert
 
     async def _backfill(self, disconnected_at: float) -> None:
         now = dt_util.utcnow().timestamp()
@@ -217,7 +254,7 @@ class KismetEventStream:
         replayed = 0
         for a in parsed:
             if a.timestamp >= since and self.hub.async_process(
-                await self._fill_channel(a), backfilled=True
+                await self._enrich(a), backfilled=True
             ):
                 replayed += 1
         if replayed:
