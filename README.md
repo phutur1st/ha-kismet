@@ -157,6 +157,7 @@ data:
   phase: opened
   incident_id: 0200000000aa-1764590400
   transmitter: "02:00:00:00:00:AA"
+  transmitters: ["02:00:00:00:00:AA"]   # more than one for an attack on several own BSSIDs
   types: [DEAUTHFLOOD, DOT11CSASPOOF]
   count: 4
   first: "2026-12-01T12:00:00.123456+00:00"
@@ -174,6 +175,12 @@ data:
   last_text: "..."
   backfilled: false
 ```
+
+One tool often hits several of your access points at once, spoofing each BSSID. So an
+alert that involves your own network, from a transmitter with no open incident, joins an
+open own-network incident that had an alert in the last 60 seconds instead of opening a
+new one. Its MAC is added to `transmitters`; `transmitter` stays the first. Other
+transmitters always get their own incident.
 
 After a restart, the last hour of alerts rebuilds open incidents without firing
 `opened` again. A tool that changes MAC during an attack shows up as one incident per

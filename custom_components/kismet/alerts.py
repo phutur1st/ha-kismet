@@ -35,6 +35,9 @@ _LOGGER = logging.getLogger(__name__)
 DEDUP_SIZE = 512
 
 MAX_TARGETS = 10
+# Alerts about your own network from a new transmitter join an open own-network incident
+# that was active this recently: one tool hitting several of your BSSIDs is one attack.
+ATTACK_MERGE_WINDOW = 60.0
 
 type AlertListener = Callable[[KismetAlert | None, dict | None], None]
 type IncidentListener = Callable[[str, dict], None]
@@ -52,6 +55,8 @@ class Incident:
     key: str
     first: float
     last: float
+    # Every grouping MAC in the incident; ``key`` is the first.
+    transmitters: list[str] = field(default_factory=list)
     count: int = 0
     types: list[str] = field(default_factory=list)
     severity_level: int = 0
@@ -88,6 +93,7 @@ class Incident:
                 mac
                 and mac != BROADCAST_MAC
                 and mac != self.key
+                and mac not in self.transmitters
                 and mac not in self.targets
                 and len(self.targets) < MAX_TARGETS
             ):
@@ -115,6 +121,7 @@ class Incident:
         return {
             "incident_id": self.id,
             "transmitter": self.key,
+            "transmitters": list(self.transmitters),
             "types": list(self.types),
             "count": self.count,
             "first": _iso(self.first),
@@ -170,7 +177,9 @@ class AlertHub:
         self._seen_order: deque[tuple] = deque()
         self._rate: list[float] = []
         self._neighbor_rate: list[float] = []
+        # Open incidents by id, and the incident each grouping MAC belongs to.
         self.incidents: dict[str, Incident] = {}
+        self._by_mac: dict[str, Incident] = {}
         self.total = 0
         self.last_alert: KismetAlert | None = None
         self.groups: dict[str, ActiveState] = {
@@ -268,20 +277,37 @@ class AlertHub:
         """Add the alert to its incident. Returns the incident and the phase to fire."""
         key = self._incident_key(alert)
         ts = alert.timestamp or dt_util.utcnow().timestamp()
-        incident = self.incidents.get(key)
+        incident = self._by_mac.get(key)
         if incident is not None and ts - incident.last > self.incident_gap:
             # A late alert after a quiet gap: the old incident is over.
             self._close(incident)
             incident = None
+        if incident is None and alert.own_network:
+            incident = self._attack_for(ts)
+            if incident is not None:
+                incident.transmitters.append(key)
+                self._by_mac[key] = incident
         if incident is None:
             short = key.replace(":", "").lower()[-12:]
-            incident = Incident(id=f"{short}-{int(ts)}", key=key, first=ts, last=ts)
-            self.incidents[key] = incident
+            incident = Incident(
+                id=f"{short}-{int(ts)}", key=key, first=ts, last=ts, transmitters=[key]
+            )
+            self.incidents[incident.id] = incident
+            self._by_mac[key] = incident
             incident.add(alert)
             incident.escalation = None  # the first alert opens, it doesn't escalate
             return incident, INCIDENT_OPENED
         reason = incident.add(alert)
         return incident, INCIDENT_ESCALATED if reason else None
+
+    def _attack_for(self, ts: float) -> Incident | None:
+        """The open own-network incident active within the merge window, if any."""
+        candidates = [
+            i
+            for i in self.incidents.values()
+            if i.own_network and abs(ts - i.last) <= ATTACK_MERGE_WINDOW
+        ]
+        return max(candidates, key=lambda i: i.last, default=None)
 
     def _fire_incident(
         self, phase: str, incident: Incident, *, backfilled: bool = False
@@ -316,9 +342,12 @@ class AlertHub:
         if incident.cancel is not None:
             incident.cancel()
             incident.cancel = None
-        if self.incidents.get(incident.key) is not incident:
+        if self.incidents.get(incident.id) is not incident:
             return
-        del self.incidents[incident.key]
+        del self.incidents[incident.id]
+        for mac in incident.transmitters:
+            if self._by_mac.get(mac) is incident:
+                del self._by_mac[mac]
         if fire:
             self._fire_incident(INCIDENT_CLOSED, incident)
 

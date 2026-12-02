@@ -177,12 +177,12 @@ async def test_seeded_incident_stays_open_without_events(
     await hass.async_block_till_done()
 
     hub = entry.runtime_data.hub
-    assert list(hub.incidents) == [ATTACKER]
+    assert [i.key for i in hub.incidents.values()] == [ATTACKER]
     await push(hass, kismet, alert_frame(
         "DEAUTHFLOOD", hash=42, timestamp=ALERT_TS, transmitter_mac=ATTACKER
     ))
     assert incidents == []
-    assert hub.incidents[ATTACKER].count == 2
+    assert hub.open_incidents()[0].count == 2
 
 
 async def test_location_on_alert_and_incident(
@@ -275,4 +275,58 @@ async def test_incident_escalates_when_it_reaches_own_network(
         ("opened", False, None),
         ("escalated", True, "own_network"),
         ("escalated", True, "severity"),
+    ]
+
+
+async def test_attack_on_several_own_bssids_is_one_incident(
+    hass: HomeAssistant, kismet: FakeKismet, frozen: FrozenDateTimeFactory
+) -> None:
+    """A burst that hits both of your APs opens one incident, not one per BSSID."""
+    own2 = "02:00:00:00:00:02"
+    entry = entry_with(**{CONF_OWN_BSSIDS: [OWN, own2]})
+    await setup(hass, entry)
+    incidents = async_capture_events(hass, "kismet_incident")
+
+    await push(hass, kismet, alert_frame(
+        "BCASTDISCON", severity=10, hash=1, channel="40", transmitter_mac=OWN, source_mac=OWN
+    ))
+    await push(hass, kismet, alert_frame(
+        "BCASTDISCON", severity=10, hash=2, timestamp=ALERT_TS + 20, channel="40",
+        transmitter_mac=own2, source_mac=own2,
+    ))
+    # Severity rises on the second BSSID: one escalation of the same incident.
+    await push(hass, kismet, alert_frame(
+        "DOT11CSASPOOF", severity=15, hash=3, timestamp=ALERT_TS + 25, channel="40",
+        transmitter_mac=own2, source_mac=own2,
+    ))
+    assert [e.data["phase"] for e in incidents] == ["opened", "escalated"]
+    data = incidents[-1].data
+    assert data["transmitter"] == OWN
+    assert data["transmitters"] == [OWN, own2]
+    assert data["count"] == 3
+    assert data["targets"] == []  # the other BSSID is a transmitter, not a target
+    open_eid = eid(hass, "sensor", f"{entry.entry_id}:server:open_incidents")
+    assert hass.states.get(open_eid).state == "1"
+
+    # Someone else's transmitter stays separate, even on your network.
+    await push(hass, kismet, alert_frame(
+        "DEAUTHFLOOD", severity=15, hash=4, timestamp=ALERT_TS + 26, transmitter_mac=ATTACKER
+    ))
+    assert hass.states.get(open_eid).state == "2"
+
+
+async def test_own_bssid_after_the_merge_window_is_separate(
+    hass: HomeAssistant, kismet: FakeKismet, frozen: FrozenDateTimeFactory
+) -> None:
+    own2 = "02:00:00:00:00:02"
+    entry = entry_with(**{CONF_OWN_BSSIDS: [OWN, own2], CONF_INCIDENT_GAP: 600})
+    await setup(hass, entry)
+    incidents = async_capture_events(hass, "kismet_incident")
+    await push(hass, kismet, alert_frame("BCASTDISCON", hash=1, transmitter_mac=OWN))
+    await push(hass, kismet, alert_frame(
+        "BCASTDISCON", hash=2, timestamp=ALERT_TS + 90, transmitter_mac=own2
+    ))
+    assert [(e.data["phase"], e.data["transmitters"]) for e in incidents] == [
+        ("opened", [OWN]),
+        ("opened", [own2]),
     ]

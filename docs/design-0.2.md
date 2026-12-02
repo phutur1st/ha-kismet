@@ -143,3 +143,8 @@ I'll hand you the new YAML. I won't change the live automation myself.
 - Triangulation or distances.
 - Calibration offsets per radio. They could be added later as a per-host dB offset if one sensor reads consistently hot.
 - Grouping across different MACs.
+
+## Addendum (0.3.2): one incident per attack on your network
+
+A live test burst against both APs opened one incident per spoofed BSSID. Since 0.3.2, an alert involving your own network, from a transmitter with no open incident, joins an open own-network incident that was active in the last 60 s (`ATTACK_MERGE_WINDOW`). The incident gains `transmitters` (all grouping MACs); `transmitter` stays the first. Non-own transmitters are never merged.
+
