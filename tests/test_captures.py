@@ -41,7 +41,7 @@ async def test_media_browser_lists_captures(hass: HomeAssistant, captures) -> No
 
     folder = await media_source.async_browse_media(hass, f"media-source://kismet/{LABEL}")
     assert [(c.identifier, c.can_play) for c in folder.children] == [
-        (f"{LABEL}/9041b2e6075f.pcapng", True)
+        (f"{LABEL}/9041b2e6075f.pcapng", False)
     ]
     assert folder.children[0].title == "9041b2e6075f.pcapng (2 kB)"
 
@@ -57,7 +57,7 @@ async def test_media_browser_lists_captures(hass: HomeAssistant, captures) -> No
 
 
 async def test_download_needs_login_and_is_an_attachment(
-    hass: HomeAssistant, captures, hass_client, hass_client_no_auth
+    hass: HomeAssistant, captures, hass_client, hass_client_no_auth, hass_admin_user
 ) -> None:
     url = f"/api/kismet/captures/{LABEL}/9041b2e6075f.pcapng"
     anonymous = await hass_client_no_auth()
@@ -129,3 +129,40 @@ async def test_unwritable_media_falls_back_and_capture_survives(
         assert await hass.config_entries.async_unload(admin_entry.entry_id)
     finally:
         media.chmod(0o700)
+
+
+async def test_download_refuses_non_admin(
+    hass: HomeAssistant, captures, hass_client, hass_admin_user
+) -> None:
+    hass_admin_user.groups = []  # demote the test user
+    client = await hass_client()
+    resp = await client.get(f"/api/kismet/captures/{LABEL}/9041b2e6075f.pcapng")
+    assert resp.status == HTTPStatus.FORBIDDEN
+
+
+async def test_websocket_lists_captures_for_admins(
+    hass: HomeAssistant, captures, hass_ws_client, hass_admin_user
+) -> None:
+    ws = await hass_ws_client(hass)
+    await ws.send_json({"id": 1, "type": "kismet/captures"})
+    msg = await ws.receive_json()
+    assert msg["success"]
+    first = msg["result"]["captures"][0]
+    assert {c["label"] for c in msg["result"]["captures"]} == {LABEL, "older-capture"}
+    files = {f["name"]: f for c in msg["result"]["captures"] for f in c["files"]}
+    assert files["9041b2e6075f.pcapng"]["url"] == f"/api/kismet/captures/{LABEL}/9041b2e6075f.pcapng"
+    assert "notes.txt" not in files
+    assert first["time"]
+
+    hass_admin_user.groups = []
+    await ws.send_json({"id": 2, "type": "kismet/captures"})
+    msg = await ws.receive_json()
+    assert not msg["success"]
+    assert msg["error"]["code"] == "unauthorized"
+
+
+async def test_card_is_served_and_loaded(hass: HomeAssistant, captures, hass_client) -> None:
+    client = await hass_client()
+    resp = await client.get("/kismet_static/kismet-captures-card.js")
+    assert resp.status == HTTPStatus.OK
+    assert "kismet-captures-card" in await resp.text()

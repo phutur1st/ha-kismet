@@ -1,13 +1,17 @@
 {
   "domain": "kismet",
   "name": "Kismet WIDS",
+  "after_dependencies": [
+    "frontend"
+  ],
   "codeowners": [
     "@phutur1st"
   ],
   "config_flow": true,
   "dependencies": [
     "http",
-    "media_source"
+    "media_source",
+    "websocket_api"
   ],
   "documentation": "https://github.com/phutur1st/ha-kismet",
   "integration_type": "hub",

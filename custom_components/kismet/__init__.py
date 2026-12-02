@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import logging
+from pathlib import Path
 
+from homeassistant.components.frontend import add_extra_js_url
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     CONF_API_KEY,
@@ -20,7 +23,13 @@ from homeassistant.helpers.typing import ConfigType
 
 from .alerts import AlertHub
 from .api import KismetAdminClient, KismetClient, KismetError
-from .captures import KismetCaptureView, pick_captures_root
+from .captures import (
+    CARD_FILE,
+    STATIC_URL,
+    KismetCaptureView,
+    async_register_websocket,
+    pick_captures_root,
+)
 from .const import (
     CONF_ACTIVE_WINDOW,
     CONF_ADMIN_KEY,
@@ -60,12 +69,21 @@ PLATFORMS: list[Platform] = [
 ]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+# Bumped with the card so browsers fetch the new file.
+CARD_VERSION = "0.3.4"
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     """Register the integration's actions and the capture download view."""
     async_setup_services(hass)
     hass.http.register_view(KismetCaptureView(hass))
+    async_register_websocket(hass)
+    # Ship the captures card: served from www/ and loaded on every frontend page.
+    await hass.http.async_register_static_paths(
+        [StaticPathConfig(STATIC_URL, str(Path(__file__).parent / "www"), cache_headers=False)]
+    )
+    if "frontend" in hass.config.components:
+        add_extra_js_url(hass, f"{STATIC_URL}/{CARD_FILE}?v={CARD_VERSION}")
     return True
 
 

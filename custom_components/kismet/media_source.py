@@ -1,4 +1,4 @@
-"""Kismet packet captures in the media browser."""
+"""Kismet packet captures in the media browser (a listing; downloads are in the card)."""
 
 from __future__ import annotations
 
@@ -98,7 +98,9 @@ class KismetCaptureSource(MediaSource):
                     media_class=MediaClass.APP,
                     media_content_type=PCAP_MIME,
                     title=f"{name} ({_size(size)})",
-                    can_play=True,
+                    # The media panel can only play items, so files are listed but not
+                    # playable; download them from the Kismet captures card.
+                    can_play=False,
                     can_expand=False,
                 )
                 for name, size in files

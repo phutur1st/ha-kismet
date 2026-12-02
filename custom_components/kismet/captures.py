@@ -15,9 +15,11 @@ from pathlib import Path
 import re
 
 from aiohttp import hdrs, web
-from homeassistant.components.http import HomeAssistantView
-from homeassistant.core import HomeAssistant
+from homeassistant.components import websocket_api
+from homeassistant.components.http import KEY_HASS_USER, HomeAssistantView
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.util.hass_dict import HassKey
+import voluptuous as vol
 
 from .const import DOMAIN
 
@@ -28,6 +30,10 @@ FALLBACK_SUBDIR = "kismet_captures"
 MEDIA_SUBDIR = "kismet"
 PCAP_MIME = "application/vnd.tcpdump.pcap"
 URL_PREFIX = "/api/kismet/captures"
+# The dashboard card (www/kismet-captures-card.js), loaded on every frontend page.
+STATIC_URL = "/kismet_static"
+CARD_FILE = "kismet-captures-card.js"
+MAX_LISTED = 50
 # Same character rules as Kismet snapshot labels; files are <hex mac>.pcapng.
 _LABEL = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$")
 _FILE = re.compile(r"^[A-Za-z0-9_-]{1,64}\.pcapng$")
@@ -98,6 +104,38 @@ def list_files(folder: Path) -> list[tuple[str, int]]:
     )
 
 
+def capture_index(root: Path, limit: int = MAX_LISTED) -> list[dict]:
+    """Newest captures with their files, for the dashboard card. Runs in the executor."""
+    return [
+        {
+            "label": label,
+            "time": datetime.fromtimestamp(mtime, tz=UTC).isoformat(),
+            "files": [
+                {"name": name, "size": size, "url": f"{URL_PREFIX}/{label}/{name}"}
+                for name, size in list_files(root / label)
+            ],
+        }
+        for label, mtime in list_captures(root)[:limit]
+    ]
+
+
+@websocket_api.websocket_command({vol.Required("type"): "kismet/captures"})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_list_captures(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """List capture copies. The card signs each url with auth/sign_path to download it."""
+    captures = await hass.async_add_executor_job(capture_index, captures_root(hass))
+    connection.send_result(msg["id"], {"captures": captures})
+
+
+@callback
+def async_register_websocket(hass: HomeAssistant) -> None:
+    """Register the captures websocket command."""
+    websocket_api.async_register_command(hass, ws_list_captures)
+
+
 def describe(label: str, mtime: float) -> str:
     """Folder title for the media browser."""
     when = datetime.fromtimestamp(mtime, tz=UTC).astimezone().strftime("%Y-%m-%d %H:%M")
@@ -115,7 +153,10 @@ class KismetCaptureView(HomeAssistantView):
         self.hass = hass
 
     async def get(self, request: web.Request, label: str, name: str) -> web.StreamResponse:
-        """Return the file, or 404."""
+        """Return the file to an admin user, or 403/404."""
+        user = request.get(KEY_HASS_USER)
+        if user is None or not user.is_admin:
+            return web.Response(status=HTTPStatus.FORBIDDEN)
         path = safe_path(captures_root(self.hass), label, name)
         if path is None or not await self.hass.async_add_executor_job(path.is_file):
             return web.Response(status=HTTPStatus.NOT_FOUND)

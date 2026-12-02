@@ -286,11 +286,29 @@ the Kismet server, without copies.
   sensor as `ha_files`.
 - The copy only has traffic from the trigger onward. The minutes before it are only in
   the server snapshot (`pre.pcapng`).
-- They show up in HA's media browser under **Media → Kismet captures**, one folder per
-  capture, newest first. Picking a file downloads it through
-  `/api/kismet/captures/<label>/<file>`, which needs a logged-in user (the media browser
-  signs the link) and is always sent as an attachment. HA's own "My media" folder
-  doesn't list them, because it only shows audio, video and images.
+- Download them from the **Kismet captures** dashboard card (below). They're also
+  listed under **Media → Kismet captures**, one folder per capture, but the media panel
+  can only play items, so the files there aren't clickable.
+
+### Captures card
+
+The integration ships a dashboard card and loads it automatically, with no resource to
+add:
+
+```yaml
+type: custom:kismet-captures-card
+title: Captures                                   # optional
+limit: 10                                         # optional, newest captures shown
+entity: sensor.<server>_last_capture              # optional, refresh when it changes
+```
+
+It lists the newest captures with each transmitter's file and size, and has a
+**Download** button per file.
+
+- The list comes from the websocket command `kismet/captures`.
+- Each download asks HA to sign the file's URL for 60 seconds (`auth/sign_path`).
+- Both the list and the files (`/api/kismet/captures/<label>/<file>`) are for admin
+  users only.
 
 ### Entities (only with an admin key)
 
