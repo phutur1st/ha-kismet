@@ -246,7 +246,7 @@ N seconds, at most 60, as `pre.pcapng` and `post.pcapng` in
 |---|---|
 | `kismet.lock_channel` | `datasource` (name, e.g. `fhd-5`), `channel`, `duration` (30–3600 s, default 600) |
 | `kismet.resume_hop` | `datasource` |
-| `kismet.capture` | `label` (optional), `post_seconds` (1–60, default 30), optional `datasource` + `channel` to lock first. Returns the file paths as a response. |
+| `kismet.capture` | `label` (optional), `post_seconds` (1–60, default 30). Optionally either `incident_id` (follow that open incident: lock its follower radio and label the capture with it; only captures if it has closed) or `datasource` + `channel` to lock first. Returns the file paths as a response. |
 | `kismet.watch_mac` / `kismet.unwatch_mac` | `mac`, `type` (`found`, `lost` or `both`). Kismet raises DEVICEFOUND/DEVICELOST; the list lasts until Kismet restarts |
 
 Every lock expires. Hopping is restored when the lock ends, when the integration
@@ -265,8 +265,9 @@ storage).
 
 ### Follow incidents
 
-With **Follow incidents** on (off by default), an incident at high or above, or one that
-escalates because it first involves your own network, makes the integration:
+With **Follow incidents** on (off by default), an incident that is high or above, or
+medium and above while involving your own network (the same rule as the example push
+automation), makes the integration:
 
 1. lock the follower radio for the incident's band (**2.4 GHz follower**, default
    `fhd-24`; **5 GHz follower**, default `fhd-5`) on the incident's channel,

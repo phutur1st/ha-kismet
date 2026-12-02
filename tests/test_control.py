@@ -328,3 +328,61 @@ def vol_undefined() -> Any:
     import voluptuous as vol
 
     return vol.UNDEFINED
+
+
+async def test_follow_matches_push_rule(
+    hass: HomeAssistant, kismet: FakeKismet, frozen: FrozenDateTimeFactory
+) -> None:
+    """Medium on your own network is followed from its first alert, like the push."""
+    own = "90:41:B2:E6:07:5F"
+    entry = MockConfigEntry(
+        domain=DOMAIN, unique_id=TEST_URL,
+        data={"url": TEST_URL, "api_key": TEST_KEY, "verify_ssl": True,
+              CONF_ADMIN_KEY: TEST_ADMIN_KEY},
+        options={CONF_FOLLOW_INCIDENTS: True, "own_bssids": [own]},
+    )
+    await setup(hass, entry)
+    # Low on your network: no.
+    await push(hass, kismet, alert_frame(
+        "NOCLIENTMFP", severity=5, hash=1, channel="40", transmitter_mac=ATTACKER, dest_mac=own
+    ))
+    await hass.async_block_till_done()
+    assert kismet.admin_calls == []
+    # Medium on your network from the first alert: followed.
+    await push(hass, kismet, alert_frame(
+        "BCASTDISCON", severity=10, hash=2, channel="40", transmitter_mac=own, source_mac=own
+    ))
+    await hass.async_block_till_done()
+    assert kismet.admin_calls[0] == ("set_channel", FHD_5, "40")
+    assert kismet.admin_calls[1][0] == "snapshot"
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+
+async def test_capture_for_a_named_incident(
+    hass: HomeAssistant, kismet: FakeKismet, admin_entry: MockConfigEntry,
+    frozen: FrozenDateTimeFactory,
+) -> None:
+    """A notification's button follows its own incident, not the newest one."""
+    await setup(hass, admin_entry)
+    incidents = async_capture_events(hass, "kismet_incident")
+    await push(hass, kismet, alert_frame(
+        "DEAUTHFLOOD", severity=10, hash=1, channel="6", transmitter_mac=ATTACKER
+    ))
+    first = incidents[-1].data["incident_id"]
+    await push(hass, kismet, alert_frame(
+        "DEAUTHFLOOD", severity=10, hash=2, timestamp=ALERT_TS + 1, channel="40"
+    ))
+    result = await call(hass, "capture", {"incident_id": first}, return_response=True)
+    assert kismet.admin_calls[0] == ("set_channel", FHD_24, "6")
+    assert result["incident_id"] == first
+    assert result["label"].startswith(first)
+
+    # A closed (unknown) incident: capture only, labelled with its id.
+    result = await call(hass, "capture", {"incident_id": "gone-123"}, return_response=True)
+    assert kismet.admin_calls[-1][0] == "snapshot"
+    assert result["label"].startswith("gone-123")
+    assert [c[0] for c in kismet.admin_calls].count("set_channel") == 1
+
+    with pytest.raises(ServiceValidationError):
+        await call(hass, "capture", {"incident_id": first, "label": "x"}, return_response=True)
+    assert await hass.config_entries.async_unload(admin_entry.entry_id)

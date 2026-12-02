@@ -77,7 +77,7 @@
           "location_margin": "How much stronger the best zone must be heard than the next to name it; otherwise the location is \"between\" them.",
           "admin_key": "A separate Kismet API key with the admin role, for channel locks, packet captures and the MAC watch list. Currently {admin}. Leave empty to keep it. Anyone who obtains this key has full control of Kismet.",
           "remove_admin_key": "Removes channel control and captures from Home Assistant. Revoke the key in Kismet as well.",
-          "follow_incidents": "Needs the admin key. When an incident at high or above opens, or one first involves your own network, lock the follower radio for its band on the incident's channel until the incident closes, and take a packet capture.",
+          "follow_incidents": "Needs the admin key. When an incident is high or above, or medium and above and involves your own network (the same rule as the push automation), lock the follower radio for its band on the incident's channel until the incident closes, and take a packet capture.",
           "follower_24": "Datasource that follows 2.4 GHz incidents. A full-spectrum hopper works best.",
           "follower_5": "Datasource that follows 5 GHz incidents."
         }
@@ -240,8 +240,12 @@
     },
     "capture": {
       "name": "Capture packets",
-      "description": "Save Kismet's packet ring (the last few minutes) plus the next seconds to pcapng files on the Kismet server. Optionally lock a datasource on a channel first. Needs the admin key.",
+      "description": "Save Kismet's packet ring (the last few minutes) plus the next seconds to pcapng files on the Kismet server. Optionally follow an incident, or lock a datasource on a channel first. Needs the admin key.",
       "fields": {
+        "incident_id": {
+          "name": "Incident",
+          "description": "Follow this open incident: lock the follower radio for its band on its channel, and label the capture with it. If the incident has closed, only captures. Can't be combined with a datasource or label."
+        },
         "label": {
           "name": "Label",
           "description": "Folder name for the capture: letters, digits, '-', '_' and '.'. Defaults to the time."

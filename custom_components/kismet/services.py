@@ -39,6 +39,7 @@ ATTR_LABEL = "label"
 ATTR_POST_SECONDS = "post_seconds"
 ATTR_MAC = "mac"
 ATTR_TYPE = "type"
+ATTR_INCIDENT = "incident_id"
 
 SERVICE_LOCK_CHANNEL = "lock_channel"
 SERVICE_RESUME_HOP = "resume_hop"
@@ -75,6 +76,9 @@ CAPTURE_SCHEMA = vol.Schema(
         vol.Optional(ATTR_POST_SECONDS, default=DEFAULT_CAPTURE_SECONDS): vol.All(
             vol.Coerce(int), vol.Range(min=1, max=MAX_CAPTURE_SECONDS)
         ),
+        # Optional: follow this incident (lock its follower radio) and label the
+        # capture with it. Can't be combined with datasource/channel.
+        vol.Exclusive(ATTR_INCIDENT, "target"): vol.All(cv.string, vol.Length(min=1, max=40)),
         # Optional: lock this datasource on this channel first.
         vol.Inclusive(ATTR_DATASOURCE, "lock"): cv.string,
         vol.Inclusive(ATTR_CHANNEL, "lock"): vol.All(cv.string, vol.Length(min=1, max=16)),
@@ -132,6 +136,18 @@ def async_setup_services(hass: HomeAssistant) -> None:
 
     async def capture(call: ServiceCall) -> ServiceResponse:
         control = _control(hass, call)
+        if ATTR_INCIDENT in call.data:
+            if ATTR_DATASOURCE in call.data or ATTR_LABEL in call.data:
+                raise ServiceValidationError(
+                    f"{ATTR_INCIDENT} can't be combined with {ATTR_DATASOURCE} or {ATTR_LABEL}"
+                )
+            return await _run(
+                control.lock_and_capture(
+                    call.data[ATTR_INCIDENT],
+                    reason="manual",
+                    post_seconds=call.data[ATTR_POST_SECONDS],
+                )
+            )
         if ATTR_DATASOURCE in call.data:
             await _run(
                 control.lock_channel(

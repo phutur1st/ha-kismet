@@ -27,6 +27,7 @@ from .const import (
     DOMAIN,
     EVENT_KISMET_CAPTURE,
     FOLLOW_MIN_SEVERITY,
+    FOLLOW_OWN_MIN_SEVERITY,
     INCIDENT_CLOSED,
     INCIDENT_ESCALATED,
     INCIDENT_OPENED,
@@ -293,16 +294,33 @@ class KismetControl:
         self._notify()
         return info
 
-    async def lock_and_capture(self) -> dict[str, Any]:
-        """Button: follow the newest open incident and capture; else just capture."""
+    async def lock_and_capture(
+        self,
+        incident_id: str | None = None,
+        *,
+        reason: str = "button",
+        post_seconds: int = DEFAULT_CAPTURE_SECONDS,
+    ) -> dict[str, Any]:
+        """Follow an incident (lock its follower radio) and capture.
+
+        Without ``incident_id`` the newest open incident is used. If the incident is no
+        longer open, or there is none, it only captures.
+        """
         incidents = self.hub.open_incidents()
-        if incidents:
-            incident = incidents[0]
-            # Released when the incident closes, like an automatic follow.
-            self._followed.add(incident.id)
-            await self._follow(incident.id, incident.channels, lock_seconds=MAX_LOCK_DURATION)
-            return await self.capture(reason="button", incident_id=incident.id)
-        return await self.capture(reason="button")
+        if incident_id is None:
+            incident = incidents[0] if incidents else None
+        else:
+            incident = next((i for i in incidents if i.id == incident_id), None)
+        if incident is None:
+            return await self.capture(
+                post_seconds=post_seconds, reason=reason, incident_id=incident_id
+            )
+        # Released when the incident closes, like an automatic follow.
+        self._followed.add(incident.id)
+        await self._follow(incident.id, incident.channels, lock_seconds=MAX_LOCK_DURATION)
+        return await self.capture(
+            post_seconds=post_seconds, reason=reason, incident_id=incident.id
+        )
 
     # -- MAC watch -------------------------------------------------------------------
 
@@ -332,9 +350,12 @@ class KismetControl:
         if incident_id in self._followed or payload.get("backfilled"):
             return
         level = int(payload.get("severity_level") or 0)
-        wanted = (
-            phase in (INCIDENT_OPENED, INCIDENT_ESCALATED) and level >= FOLLOW_MIN_SEVERITY
-        ) or (phase == INCIDENT_ESCALATED and payload.get("escalation") == "own_network")
+        # Same rule as the push automation: high or above, or medium and above when it
+        # involves your own network (from the first alert or after an escalation).
+        wanted = phase in (INCIDENT_OPENED, INCIDENT_ESCALATED) and (
+            level >= FOLLOW_MIN_SEVERITY
+            or (bool(payload.get("own_network")) and level >= FOLLOW_OWN_MIN_SEVERITY)
+        )
         if not wanted:
             return
         self._followed.add(incident_id)

@@ -35,6 +35,10 @@ resume_hop:
           integration: kismet
 capture:
   fields:
+    incident_id:
+      example: 9041b2e6075f-1796221160
+      selector:
+        text:
     label:
       example: test-burst-1
       selector:

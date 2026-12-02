@@ -43,8 +43,10 @@ MAX_LOCK_DURATION: Final = 3600
 # Kismet clamps the post window of a ring snapshot to 60 s.
 DEFAULT_CAPTURE_SECONDS: Final = 30
 MAX_CAPTURE_SECONDS: Final = 60
-# Incidents at or above this level are followed automatically.
+# Incidents at or above this level are followed automatically (high), or at or above
+# medium when they involve your own network. Matches the push automation.
 FOLLOW_MIN_SEVERITY: Final = 15
+FOLLOW_OWN_MIN_SEVERITY: Final = 10
 
 MIN_SCAN_INTERVAL: Final = 10
 MAX_SCAN_INTERVAL: Final = 300
