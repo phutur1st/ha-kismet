@@ -63,6 +63,8 @@ RECONNECT_STABLE: Final = 60.0
 WS_HEARTBEAT: Final = 30
 
 EVENT_KISMET_ALERT: Final = "kismet_alert"
+# Alerts about other people's networks (0.4.0); kept off kismet_alert and the logbook.
+EVENT_KISMET_NEIGHBOR_ALERT: Final = "kismet_neighbor_alert"
 EVENT_KISMET_INCIDENT: Final = "kismet_incident"
 EVENT_KISMET_CAPTURE: Final = "kismet_capture"
 

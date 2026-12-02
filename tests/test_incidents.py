@@ -56,6 +56,7 @@ async def test_neighbor_alerts_are_flagged_not_counted(
     entry = entry_with(**{CONF_OWN_BSSIDS: [OWN]})
     await setup(hass, entry)
     alerts = async_capture_events(hass, "kismet_alert")
+    neighbors = async_capture_events(hass, "kismet_neighbor_alert")
     incidents = async_capture_events(hass, "kismet_incident")
     event_eid = eid(hass, "event", f"{entry.entry_id}:server:alert")
     before = hass.states.get(event_eid).state
@@ -63,9 +64,11 @@ async def test_neighbor_alerts_are_flagged_not_counted(
     await push(hass, kismet, alert_frame(
         "BEACONRATE", severity=15, channel="0", transmitter_mac=NEIGHBOR, source_mac=NEIGHBOR
     ))
-    assert alerts[-1].data["neighbor"] is True
-    assert alerts[-1].data["own_network"] is False
-    assert alerts[-1].data["incident_id"] is None
+    # Neighbor alerts have their own event type, kept out of kismet_alert and the logbook.
+    assert alerts == []
+    assert neighbors[-1].data["neighbor"] is True
+    assert neighbors[-1].data["own_network"] is False
+    assert neighbors[-1].data["incident_id"] is None
     assert incidents == []
     assert kismet.device_lookups == []  # no lookup spent on noise
     assert hass.states.get(event_eid).state == before

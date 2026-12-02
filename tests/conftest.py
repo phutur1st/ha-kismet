@@ -96,6 +96,8 @@ class FakeKismet:
         self.admin_calls: list[tuple] = []
         self.admin_error: Exception | None = None
         self.snapshot_delay = 0.0
+        # Snapshot folders on the server; delete_snapshot returns False when missing.
+        self.saved: set[str] = set()
         # Readonly device pcap streams: key -> chunks; ("stream", key, seconds) calls.
         self.pcap_chunks: dict[str, list[bytes]] = {}
         self.sockets: list[FakeWebSocket] = []
@@ -152,8 +154,16 @@ class FakeKismet:
         self._admin("snapshot", label, post_seconds)
         if self.snapshot_delay:
             await asyncio.sleep(self.snapshot_delay)
+        self.saved.add(label)
         base = f"/data/captures/{label}"
         return {"label": label, "pre_path": f"{base}/pre.pcapng", "post_path": f"{base}/post.pcapng"}
+
+    async def delete_snapshot(self, label: str) -> bool:
+        self._admin("delete", label)
+        if label not in self.saved:
+            return False
+        self.saved.discard(label)
+        return True
 
     async def stream_device_pcap(
         self, key: str, seconds: float, sink: Any, *, max_bytes: int
@@ -190,6 +200,7 @@ def kismet() -> Generator[FakeKismet]:
         patch(f"{admin}.set_hop", side_effect=fake.set_hop),
         patch(f"{admin}.mac_alert", side_effect=fake.mac_alert),
         patch(f"{admin}.snapshot", side_effect=fake.snapshot),
+        patch(f"{admin}.delete_snapshot", side_effect=fake.delete_snapshot),
         patch(f"{target}.get_status", side_effect=fake.get_status),
         patch(f"{target}.get_sources", side_effect=fake.get_sources),
         patch(

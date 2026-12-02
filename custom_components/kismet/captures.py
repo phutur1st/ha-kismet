@@ -13,6 +13,7 @@ from http import HTTPStatus
 import logging
 from pathlib import Path
 import re
+import shutil
 
 from aiohttp import hdrs, web
 from homeassistant.components import websocket_api
@@ -119,6 +120,21 @@ def capture_index(root: Path, limit: int = MAX_LISTED) -> list[dict]:
     ]
 
 
+def remove_capture(root: Path, label: str) -> bool:
+    """Delete one capture folder under ``root``. Runs in the executor.
+
+    Only a real folder directly inside ``root`` whose name passes the label rules is
+    removed; links are never followed. Returns False if there was nothing to delete.
+    """
+    folder = safe_path(root, label)
+    if folder is None or folder.is_symlink() or not folder.is_dir():
+        return False
+    if folder.resolve().parent != root.resolve():
+        return False
+    shutil.rmtree(folder)
+    return True
+
+
 @websocket_api.websocket_command({vol.Required("type"): "kismet/captures"})
 @websocket_api.require_admin
 @websocket_api.async_response
@@ -130,10 +146,47 @@ async def ws_list_captures(
     connection.send_result(msg["id"], {"captures": captures})
 
 
+@websocket_api.websocket_command(
+    {vol.Required("type"): "kismet/delete_capture", vol.Required("label"): str}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_delete_capture(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict
+) -> None:
+    """Delete a capture: Kismet's snapshot (when an admin key is set) and HA's copy."""
+    label = msg["label"]
+    if safe_path(captures_root(hass), label) is None:
+        connection.send_error(msg["id"], "invalid_label", "That isn't a capture label")
+        return
+    control = next(
+        (
+            entry.runtime_data.control
+            for entry in hass.config_entries.async_loaded_entries(DOMAIN)
+            if entry.runtime_data.control is not None
+        ),
+        None,
+    )
+    if control is None:
+        # No admin key: only HA's copy can go.
+        deleted = await hass.async_add_executor_job(
+            remove_capture, captures_root(hass), label
+        )
+        result = {"label": label, "kismet": "no_admin_key", "ha_deleted": deleted}
+    else:
+        try:
+            result = await control.delete_capture(label, context=connection.context(msg))
+        except OSError as err:
+            connection.send_error(msg["id"], "delete_failed", str(err))
+            return
+    connection.send_result(msg["id"], result)
+
+
 @callback
 def async_register_websocket(hass: HomeAssistant) -> None:
-    """Register the captures websocket command."""
+    """Register the captures websocket commands."""
     websocket_api.async_register_command(hass, ws_list_captures)
+    websocket_api.async_register_command(hass, ws_delete_capture)
 
 
 def describe(label: str, mtime: float) -> str:

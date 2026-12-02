@@ -71,7 +71,7 @@
           "expected_sources": "A Repairs issue is raised when one of these datasources is missing or not running.",
           "source_down_grace": "How long a datasource may be down before the issue is raised.",
           "own_bssids": "MAC addresses of your own access points. Leave empty to treat no alert as neighbor noise.",
-          "own_only_alerts": "These alert types only count when they involve one of your BSSIDs. Others are marked as neighbor alerts: they still fire kismet_alert, but don't switch sensors on, open incidents or count toward the alert rate.",
+          "own_only_alerts": "These alert types only count when they involve one of your BSSIDs. Others are marked as neighbor alerts: they fire kismet_neighbor_alert instead of kismet_alert, and don't switch sensors on, open incidents or count toward the alert rate.",
           "incident_gap": "Alerts from one transmitter belong to the same incident until it has been quiet this long.",
           "sensor_zones": "`name: zone` per sensor host or datasource, one per line or separated by commas, for example `u6l: server end, fhd2: bedroom end`. Sensor hosts: {hosts}. Leave empty to turn location off.",
           "location_margin": "How much stronger the best zone must be heard than the next to name it; otherwise the location is \"between\" them.",

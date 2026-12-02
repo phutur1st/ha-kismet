@@ -44,6 +44,8 @@ PATH_SET_CHANNEL = "/datasource/by-uuid/{uuid}/set_channel.cmd"
 PATH_SET_HOP = "/datasource/by-uuid/{uuid}/set_hop.cmd"
 PATH_MAC_ALERT = "/devices/alerts/mac/{kind}/{op}.cmd"
 PATH_SNAPSHOT = "/logging/pcapng_ring/snapshot/{label}.cmd"
+# Not in upstream Kismet: added by the patch in phutur1st/compose hlos/kismet/patches.
+PATH_DELETE_SNAPSHOT = "/logging/pcapng_ring/delete/{label}.cmd"
 MAC_ALERT_KINDS = ("found", "lost", "both")
 # The snapshot call returns only after its post window (at most 60 s).
 SNAPSHOT_EXTRA_TIMEOUT = 30
@@ -77,6 +79,11 @@ class KismetNotKismetError(KismetError):
 
 class KismetCommandError(KismetError):
     """Kismet refused an admin command (HTTP 4xx/5xx with a reason)."""
+
+    def __init__(self, message: str, *, status: int | None = None, body: str = "") -> None:
+        super().__init__(message)
+        self.status = status
+        self.body = body
 
 
 def normalize_url(url: str) -> str:
@@ -278,7 +285,9 @@ class KismetAdminClient(KismetClient):
                         raise KismetAuthError(f"HTTP {resp.status}")
                     if resp.status != 200:
                         raise KismetCommandError(
-                            f"HTTP {resp.status}: {text.strip()[:200]}"
+                            f"HTTP {resp.status}: {text.strip()[:200]}",
+                            status=resp.status,
+                            body=text[:2000],
                         )
                     return text
         except TimeoutError as err:
@@ -321,3 +330,26 @@ class KismetAdminClient(KismetClient):
         if not isinstance(data, dict):
             raise KismetNotKismetError("snapshot response is not an object")
         return data
+
+    async def delete_snapshot(self, label: str) -> bool:
+        """Delete a saved snapshot folder on the server. False if it no longer exists.
+
+        Raises KismetCommandError with status 404 and no JSON body when this Kismet
+        doesn't have the delete route (an unpatched build).
+        """
+        if not valid_label(label):
+            raise ValueError("bad snapshot label")
+        try:
+            await self._command(PATH_DELETE_SNAPSHOT.format(label=label), {})
+        except KismetCommandError as err:
+            if err.status == 404 and _is_json_object(err.body):
+                return False
+            raise
+        return True
+
+
+def _is_json_object(text: str) -> bool:
+    try:
+        return isinstance(json.loads(text), dict)
+    except ValueError:
+        return False

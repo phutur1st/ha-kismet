@@ -37,8 +37,9 @@ async def async_setup_entry(
 class KismetAlertEvent(EventEntity):
     """Fires on each Kismet alert; event_type is the lowercased alert header.
 
-    Neighbor alerts still fire the ``kismet_alert`` bus event but not this entity, so the
-    logbook shows what matters.
+    Neighbor alerts fire ``kismet_neighbor_alert`` instead and skip this entity, so the
+    logbook shows what matters. The state is written in the bus event's context, so the
+    activity's "What happened" shows the described alert (see logbook.py).
     """
 
     _attr_has_entity_name = True
@@ -65,6 +66,8 @@ class KismetAlertEvent(EventEntity):
         if event_type not in self._types:
             event_type = EVENT_TYPE_OTHER
         self._trigger_event(event_type, payload)
+        if self._hub.context is not None:
+            self.async_set_context(self._hub.context)
         self.async_write_ha_state()
 
 
@@ -89,4 +92,6 @@ class KismetIncidentEvent(EventEntity):
     @callback
     def _on_incident(self, phase: str, payload: dict[str, Any]) -> None:
         self._trigger_event(phase, {k: v for k, v in payload.items() if k != "phase"})
+        if self._hub.context is not None:
+            self.async_set_context(self._hub.context)
         self.async_write_ha_state()

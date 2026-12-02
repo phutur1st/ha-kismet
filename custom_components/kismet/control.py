@@ -18,14 +18,20 @@ import time
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, Context, HomeAssistant, callback
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .alerts import AlertHub
-from .api import KismetAdminClient, KismetClient, KismetError, valid_label
-from .captures import pick_captures_root
+from .api import (
+    KismetAdminClient,
+    KismetClient,
+    KismetCommandError,
+    KismetError,
+    valid_label,
+)
+from .captures import captures_root, pick_captures_root, remove_capture
 from .const import (
     DEFAULT_CAPTURE_SECONDS,
     DOMAIN,
@@ -319,7 +325,7 @@ class KismetControl:
         if incident_id:
             self.hub.set_capture_label(incident_id, info["label"])
         self.hass.bus.async_fire(
-            EVENT_KISMET_CAPTURE, {"entry_id": self.entry.entry_id, **info}
+            EVENT_KISMET_CAPTURE, {"entry_id": self.entry.entry_id, "action": "saved", **info}
         )
         self._notify()
         return info
@@ -359,8 +365,8 @@ class KismetControl:
 
     async def _copy_streams(self, label: str, macs: list[str], seconds: int) -> list[str]:
         """Record each transmitter's live pcap stream for ``seconds``. Best effort."""
-        if not macs or self.reader is None:
-            return []
+        # The folder is made even without copies, so every capture shows on the
+        # dashboard card (and can be deleted there).
         try:
             if self.captures_dir is None:
                 self.captures_dir = await self.hass.async_add_executor_job(
@@ -371,6 +377,8 @@ class KismetControl:
         except OSError as err:
             # Copies are extra; the capture on the Kismet server must still succeed.
             _LOGGER.warning("No folder for capture copies, skipping them: %s", err)
+            return []
+        if not macs or self.reader is None:
             return []
         results = await asyncio.gather(
             *(self._copy_one(folder, mac, seconds) for mac in macs),
@@ -425,6 +433,42 @@ class KismetControl:
             if old.is_dir() and old.stat().st_mtime < cutoff:
                 shutil.rmtree(old, ignore_errors=True)
         folder.mkdir(exist_ok=True)
+
+    async def delete_capture(self, label: str, *, context: Context | None = None) -> dict[str, Any]:
+        """Delete a capture: Kismet's snapshot on the server, then HA's copy.
+
+        HA's copy is deleted even when Kismet's can't be; ``kismet`` in the result says
+        what happened there: deleted, missing (already pruned), unsupported (Kismet
+        without the delete route) or error.
+        """
+        if not valid_label(label):
+            raise ControlError("That isn't a capture label")
+        kismet = "deleted"
+        detail: str | None = None
+        try:
+            if not await self.admin.delete_snapshot(label):
+                kismet = "missing"
+        except KismetCommandError as err:
+            if err.status == 404:
+                kismet = "unsupported"
+            else:
+                kismet, detail = "error", str(err)
+        except KismetError as err:
+            kismet, detail = "error", str(err)
+        root = self.captures_dir or captures_root(self.hass)
+        ha_deleted = await self.hass.async_add_executor_job(remove_capture, root, label)
+        result: dict[str, Any] = {"label": label, "kismet": kismet, "ha_deleted": ha_deleted}
+        if detail:
+            result["detail"] = detail
+        if self.last_capture and self.last_capture.get("label") == label:
+            self.last_capture = {**self.last_capture, "deleted": True, "ha_files": []}
+            self._notify()
+        self.hass.bus.async_fire(
+            EVENT_KISMET_CAPTURE,
+            {"entry_id": self.entry.entry_id, "action": "deleted", **result},
+            context=context,
+        )
+        return result
 
     # -- MAC watch -------------------------------------------------------------------
 

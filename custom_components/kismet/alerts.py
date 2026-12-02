@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 import logging
 from typing import Any
 
-from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+from homeassistant.core import CALLBACK_TYPE, Context, HomeAssistant, callback
 from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
@@ -22,6 +22,7 @@ from .const import (
     DEFAULT_INCIDENT_GAP,
     EVENT_KISMET_ALERT,
     EVENT_KISMET_INCIDENT,
+    EVENT_KISMET_NEIGHBOR_ALERT,
     INCIDENT_CLOSED,
     INCIDENT_ESCALATED,
     INCIDENT_OPENED,
@@ -172,6 +173,8 @@ class AlertHub:
         self.own_only_alerts = frozenset(h.upper() for h in own_only_alerts)
         self.incident_gap = float(incident_gap)
         self._listeners: list[AlertListener] = []
+        # Context of the bus event being handled; event entities reuse it.
+        self.context: Context | None = None
         self._incident_listeners: list[IncidentListener] = []
         self._seen: set[tuple] = set()
         self._seen_order: deque[tuple] = deque()
@@ -258,8 +261,13 @@ class AlertHub:
             alert = replace(alert, incident_id=incident.id)
 
         payload = alert.as_event_data(backfilled=backfilled)
+        # The bus event and the event entity share one context, so the logbook can
+        # show the described bus event as the cause of the entity's activity.
+        self.context = Context()
         self.hass.bus.async_fire(
-            EVENT_KISMET_ALERT, {"entry_id": self.entry_id, **payload}
+            EVENT_KISMET_NEIGHBOR_ALERT if alert.neighbor else EVENT_KISMET_ALERT,
+            {"entry_id": self.entry_id, **payload},
+            context=self.context,
         )
         self._record(alert)
         self._notify(alert, payload)
@@ -313,8 +321,9 @@ class AlertHub:
         self, phase: str, incident: Incident, *, backfilled: bool = False
     ) -> None:
         payload = {"phase": phase, **incident.as_event_data(), "backfilled": backfilled}
+        self.context = Context()
         self.hass.bus.async_fire(
-            EVENT_KISMET_INCIDENT, {"entry_id": self.entry_id, **payload}
+            EVENT_KISMET_INCIDENT, {"entry_id": self.entry_id, **payload}, context=self.context
         )
         for listener in list(self._incident_listeners):
             try:

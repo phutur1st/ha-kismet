@@ -166,3 +166,107 @@ async def test_card_is_served_and_loaded(hass: HomeAssistant, captures, hass_cli
     resp = await client.get("/kismet_static/kismet-captures-card.js")
     assert resp.status == HTTPStatus.OK
     assert "kismet-captures-card" in await resp.text()
+
+
+async def test_delete_removes_kismet_and_ha_copies(
+    hass: HomeAssistant, kismet: FakeKismet, admin_entry: MockConfigEntry, tmp_path,
+    hass_ws_client, hass_admin_user,
+) -> None:
+    """Delete asks Kismet first, then removes HA's folder, and records who did it."""
+    from pytest_homeassistant_custom_component.common import async_capture_events
+
+    from .test_control import call
+
+    hass.config.media_dirs = {"local": str(tmp_path)}
+    await setup(hass, admin_entry)
+    # A capture without transmitters still gets a (empty) folder, so the card lists it.
+    await call(hass, "capture", {"label": "to-delete"}, return_response=True)
+    folder = tmp_path / "kismet" / "to-delete"
+    assert folder.is_dir()
+    events = async_capture_events(hass, "kismet_capture")
+
+    ws = await hass_ws_client(hass)
+    await ws.send_json({"id": 1, "type": "kismet/delete_capture", "label": "to-delete"})
+    msg = await ws.receive_json()
+    assert msg["success"], msg
+    assert msg["result"] == {"label": "to-delete", "kismet": "deleted", "ha_deleted": True}
+    assert ("delete", "to-delete") in kismet.admin_calls
+    assert not folder.exists()
+    assert events[-1].data["action"] == "deleted"
+    assert events[-1].context.user_id == hass_admin_user.id
+
+    # Again: Kismet's copy is gone and HA has nothing left.
+    await ws.send_json({"id": 2, "type": "kismet/delete_capture", "label": "to-delete"})
+    msg = await ws.receive_json()
+    assert msg["result"]["kismet"] == "missing"
+    assert msg["result"]["ha_deleted"] is False
+
+    # Bad labels never reach Kismet or the disk.
+    for i, label in enumerate(["../secret", "a/b", ".hidden", ""], start=3):
+        await ws.send_json({"id": i, "type": "kismet/delete_capture", "label": label})
+        msg = await ws.receive_json()
+        assert not msg["success"]
+        assert msg["error"]["code"] == "invalid_label"
+    assert [c for c in kismet.admin_calls if c[0] == "delete"] == [
+        ("delete", "to-delete"), ("delete", "to-delete")
+    ]
+
+    hass_admin_user.groups = []
+    await ws.send_json({"id": 10, "type": "kismet/delete_capture", "label": "x"})
+    msg = await ws.receive_json()
+    assert msg["error"]["code"] == "unauthorized"
+    assert await hass.config_entries.async_unload(admin_entry.entry_id)
+
+
+async def test_delete_keeps_going_when_kismet_cannot(
+    hass: HomeAssistant, kismet: FakeKismet, admin_entry: MockConfigEntry, tmp_path,
+    hass_ws_client,
+) -> None:
+    """An unpatched Kismet (no delete route) still lets HA delete its own copy."""
+    from custom_components.kismet.api import KismetCommandError
+
+    hass.config.media_dirs = {"local": str(tmp_path)}
+    (tmp_path / "kismet" / "old").mkdir(parents=True)
+    await setup(hass, admin_entry)
+    kismet.admin_error = KismetCommandError("HTTP 404: <html>", status=404, body="<html>")
+    ws = await hass_ws_client(hass)
+    await ws.send_json({"id": 1, "type": "kismet/delete_capture", "label": "old"})
+    msg = await ws.receive_json()
+    assert msg["result"] == {"label": "old", "kismet": "unsupported", "ha_deleted": True}
+
+    (tmp_path / "kismet" / "old2").mkdir()
+    kismet.admin_error = KismetCommandError("HTTP 500: boom", status=500)
+    await ws.send_json({"id": 2, "type": "kismet/delete_capture", "label": "old2"})
+    msg = await ws.receive_json()
+    assert msg["result"]["kismet"] == "error"
+    assert msg["result"]["detail"] == "HTTP 500: boom"
+    assert msg["result"]["ha_deleted"] is True
+    kismet.admin_error = None
+    assert await hass.config_entries.async_unload(admin_entry.entry_id)
+
+
+async def test_delete_without_admin_key_removes_only_ha_copy(
+    hass: HomeAssistant, captures, hass_ws_client, kismet: FakeKismet
+) -> None:
+    ws = await hass_ws_client(hass)
+    await ws.send_json({"id": 1, "type": "kismet/delete_capture", "label": LABEL})
+    msg = await ws.receive_json()
+    assert msg["result"] == {"label": LABEL, "kismet": "no_admin_key", "ha_deleted": True}
+    assert not (captures / LABEL).exists()
+    assert (captures / "older-capture").is_dir()
+    assert kismet.admin_calls == []
+
+
+def test_remove_capture_never_leaves_the_root(tmp_path) -> None:
+    from custom_components.kismet.captures import remove_capture
+
+    root = tmp_path / "root"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.pcapng").write_bytes(b"x")
+    (root / "link").symlink_to(outside, target_is_directory=True)
+    assert remove_capture(root, "link") is False
+    assert (outside / "keep.pcapng").exists()
+    assert remove_capture(root, "..") is False
+    assert remove_capture(root, "missing") is False

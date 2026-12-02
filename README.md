@@ -131,12 +131,20 @@ automation:
           message: "{{ trigger.event.data.text }}"
 ```
 
+### Activity details
+
+Alerts and incidents are described for the logbook. In an Alert or Incident activity's
+details, **What happened** shows a one-line summary: the alert type and severity (or the
+incident's phase, alert types and count), the transmitter and the nearest zone. The full
+text is on the `kismet_alert` / `kismet_incident` row in the Activity panel. This only
+applies to activity recorded with 0.4.0 or later.
+
 ### Neighbor filter
 
 Nearby networks raise CHANCHANGE, BEACONRATE (Wi-Fi Aware discovery beacons are rated
 high), PROBECHAN and BCMWPSMONITOR all day. Set **Own BSSIDs** and those types only count
-when one of the alert's MACs is yours. The others still fire `kismet_alert` with
-`neighbor: true`, but don't switch sensors on, open incidents, count toward the alert
+when one of the alert's MACs is yours. The others fire `kismet_neighbor_alert` (same
+data, `neighbor: true`) instead of `kismet_alert`, and don't switch sensors on, open incidents, count toward the alert
 rate or update the Alert event entity. Other alert types are never treated as neighbor
 noise.
 
@@ -241,6 +249,7 @@ endpoints with it:
 | `/datasource/by-uuid/<uuid>/set_hop.cmd` | resume hopping |
 | `/devices/alerts/mac/<found/lost/both>/<add/remove>.cmd` | MAC watch list |
 | `/logging/pcapng_ring/snapshot/<label>.cmd` | packet capture |
+| `/logging/pcapng_ring/delete/<label>.cmd` | delete a capture (needs a patched Kismet, see below) |
 
 Captures need Kismet's `pcapng_ring` log enabled (`log_types=kismet,pcapng_ring`). A
 capture saves the ring (the last few minutes of packets from all sources) plus the next
@@ -302,13 +311,22 @@ limit: 10                                         # optional, newest captures sh
 entity: sensor.<server>_last_capture              # optional, refresh when it changes
 ```
 
-It lists the newest captures with each transmitter's file and size, and has a
-**Download** button per file.
+It lists the newest captures with each transmitter's file and size, a **Download**
+button per file and a **Delete** button per capture.
 
 - The list comes from the websocket command `kismet/captures`.
 - Each download asks HA to sign the file's URL for 60 seconds (`auth/sign_path`).
 - Both the list and the files (`/api/kismet/captures/<label>/<file>`) are for admin
   users only.
+- **Delete** asks for confirmation in the card, then (websocket `kismet/delete_capture`,
+  admin only) deletes Kismet's snapshot on the server and HA's copy. It can't be undone.
+  A `kismet_capture` event with `action: deleted` records it, in the user's context.
+
+Stock Kismet (2026-10-R1) has no route to delete a saved snapshot; only its own prune
+removes them (`pcapng_ring_persist_max_age_days`, default 14). The delete route
+`POST /logging/pcapng_ring/delete/<label>.cmd` comes from a small patch to the Kismet
+build (in phutur1st/compose, `hlos/kismet/patches/`). Without it, or without an admin
+key, Delete removes HA's copy only and the card says Kismet's copy is still there.
 
 ### Entities (only with an admin key)
 
@@ -332,11 +350,13 @@ automation), makes the integration:
    as `capture_label`,
 3. resume hopping when the incident closes (or after an hour at most).
 
-Each incident is followed once. A `kismet_capture` event fires for every capture:
+Each incident is followed once. A `kismet_capture` event fires for every capture
+(`action: saved`) and every delete (`action: deleted`, with `kismet` and `ha_deleted`):
 
 ```yaml
 event_type: kismet_capture
 data:
+  action: saved
   label: 9041b2e6075f-1796216141-20261202-135500
   pre_path: /data/captures/9041b2e6075f-1796216141-20261202-135500/pre.pcapng
   post_path: /data/captures/9041b2e6075f-1796216141-20261202-135500/post.pcapng

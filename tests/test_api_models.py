@@ -229,3 +229,29 @@ async def test_device_pcap_stream(
     assert headers == {"Cookie": f"KISMET={TEST_KEY}"}
     with pytest.raises(ValueError):
         await client.stream_device_pcap("../../auth", 5, sink, max_bytes=1000)
+
+
+async def test_delete_snapshot_tells_missing_from_unsupported() -> None:
+    """404 with Kismet's JSON error: already gone. 404 HTML page: no such route."""
+    from unittest.mock import AsyncMock, patch
+
+    from custom_components.kismet.api import KismetAdminClient, KismetCommandError
+
+    client = KismetAdminClient(AsyncMock(), "http://kismet.invalid:2501", "fake-key")
+    with patch.object(KismetAdminClient, "_command", AsyncMock(return_value="{}")) as cmd:
+        assert await client.delete_snapshot("cap-1") is True
+    assert cmd.await_args.args[0] == "/logging/pcapng_ring/delete/cap-1.cmd"
+
+    missing = KismetCommandError("HTTP 404", status=404, body='{"error": "no such snapshot"}')
+    with patch.object(KismetAdminClient, "_command", AsyncMock(side_effect=missing)):
+        assert await client.delete_snapshot("cap-1") is False
+
+    page = KismetCommandError("HTTP 404", status=404, body="<html>404 Not Found</html>")
+    with (
+        patch.object(KismetAdminClient, "_command", AsyncMock(side_effect=page)),
+        pytest.raises(KismetCommandError),
+    ):
+        await client.delete_snapshot("cap-1")
+
+    with pytest.raises(ValueError):
+        await client.delete_snapshot("../etc")
