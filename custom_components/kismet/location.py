@@ -17,7 +17,9 @@ from .models import Datasource, SensorHost
 SEEN_WINDOW = 60.0
 UNKNOWN = "unknown"
 
-_ZONE_LINE = re.compile(r"^\s*([^:=#]+?)\s*[:=]\s*([^#]+?)\s*$")
+_ZONE_ENTRY = re.compile(r"^\s*([^:=#]+?)\s*[:=]\s*([^:=#]+?)\s*$")
+# Entries may be on separate lines or separated by commas or semicolons.
+_ZONE_SPLIT = re.compile(r"[\n,;]")
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,17 +41,19 @@ class Location:
 
 
 def parse_zones(text: str) -> dict[str, str]:
-    """Parse ``sensor: zone`` lines. Blank lines and ``#`` comments are skipped.
+    """Parse ``sensor: zone`` entries, one per line or separated by ``,`` or ``;``.
 
-    Raises ValueError naming the first line it cannot read.
+    Blank entries and ``#`` comments are skipped. Raises ValueError naming the first
+    entry it cannot read.
     """
     zones: dict[str, str] = {}
-    for line in (text or "").splitlines():
-        if not line.strip() or line.lstrip().startswith("#"):
+    lines = [line.split("#", 1)[0] for line in (text or "").splitlines()]
+    for entry in _ZONE_SPLIT.split("\n".join(lines)):
+        if not entry.strip():
             continue
-        match = _ZONE_LINE.match(line)
+        match = _ZONE_ENTRY.match(entry)
         if match is None:
-            raise ValueError(line.strip())
+            raise ValueError(entry.strip())
         zones[match.group(1)] = match.group(2)
     return zones
 

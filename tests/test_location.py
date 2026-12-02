@@ -51,8 +51,14 @@ def test_parse_zones() -> None:
     text = "# where they are\nu6l: server end\n\nfhd2 = bedroom end\n"
     assert parse_zones(text) == {"u6l": "server end", "fhd2": "bedroom end"}
     assert parse_zones("") == {}
+    # One line, comma separated, as typed into the options form.
+    assert parse_zones("u6l: server end, fhd: server end; fhd2: bedroom end") == {
+        "u6l": "server end", "fhd": "server end", "fhd2": "bedroom end"
+    }
     with pytest.raises(ValueError, match="nonsense"):
         parse_zones("u6l: ok\nnonsense")
+    with pytest.raises(ValueError):
+        parse_zones("u6l: server end fhd: bedroom end")
 
 
 def test_source_zones_by_host_and_name() -> None:

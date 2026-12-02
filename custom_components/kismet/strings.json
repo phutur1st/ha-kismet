@@ -68,14 +68,14 @@
           "own_bssids": "MAC addresses of your own access points. Leave empty to treat no alert as neighbor noise.",
           "own_only_alerts": "These alert types only count when they involve one of your BSSIDs. Others are marked as neighbor alerts: they still fire kismet_alert, but don't switch sensors on, open incidents or count toward the alert rate.",
           "incident_gap": "Alerts from one transmitter belong to the same incident until it has been quiet this long.",
-          "sensor_zones": "One line per sensor host or datasource: `name: zone`, for example `fhd2: bedroom end`. Sensor hosts: {hosts}. Leave empty to turn location off.",
+          "sensor_zones": "`name: zone` per sensor host or datasource, one per line or separated by commas, for example `u6l: server end, fhd2: bedroom end`. Sensor hosts: {hosts}. Leave empty to turn location off.",
           "location_margin": "How much stronger the best zone must be heard than the next to name it; otherwise the location is \"between\" them."
         }
       }
     },
     "error": {
       "invalid_mac": "Each BSSID must be a MAC address like 90:41:B2:E6:07:5F.",
-      "invalid_zones": "Each line must look like `name: zone`."
+      "invalid_zones": "Each entry must look like `name: zone`, one per line or separated by commas."
     }
   },
   "selector": {

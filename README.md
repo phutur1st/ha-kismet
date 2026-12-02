@@ -178,7 +178,7 @@ MAC.
 Needs Kismet to keep per-datasource signal: `keep_per_datasource_stats=true` in
 `kismet_site.conf`. Without it every reading is empty and `location` is `unknown`.
 
-Map sensor hosts (or single datasources) to zones in **Sensor zones**, one per line:
+Map sensor hosts (or single datasources) to zones in **Sensor zones**, one per line or separated by commas:
 
 ```text
 u6l: server end
