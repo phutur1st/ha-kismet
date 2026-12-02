@@ -272,6 +272,12 @@ media folder:
 <media>/kismet/<label>/<mac>.pcapng
 ```
 
+If HA can't write to its media folder (common with container installs, where `/media`
+is mounted read-only or owned by another user), the copies go to
+`<config>/kismet_captures/` instead. The folder is chosen at startup, and the media
+browser lists whichever one is in use. If no folder is writable, captures still work on
+the Kismet server, without copies.
+
 - Captures for an incident (button, notification, Follow incidents, or `incident_id`)
   copy all of its `transmitters`; `kismet.capture` copies the MACs in `mac`.
 - Up to 4 transmitters and 100 MB per file. Folders older than 14 days are removed at

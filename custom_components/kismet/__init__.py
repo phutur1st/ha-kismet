@@ -20,7 +20,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from .alerts import AlertHub
 from .api import KismetAdminClient, KismetClient, KismetError
-from .captures import KismetCaptureView, captures_root
+from .captures import KismetCaptureView, pick_captures_root
 from .const import (
     CONF_ACTIVE_WINDOW,
     CONF_ADMIN_KEY,
@@ -148,6 +148,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: KismetConfigEntry) -> bo
         alert_headers=headers,
     )
     if entry.data.get(CONF_ADMIN_KEY):
+        try:
+            # Decided now so the media browser finds earlier copies after a restart.
+            captures_dir = await hass.async_add_executor_job(pick_captures_root, hass)
+        except OSError as err:
+            _LOGGER.warning("Kismet capture copies are off: %s", err)
+            captures_dir = None
         admin = KismetAdminClient(
             async_get_clientsession(hass, verify_ssl=entry.data.get(CONF_VERIFY_SSL, True)),
             entry.data[CONF_URL],
@@ -166,7 +172,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: KismetConfigEntry) -> bo
                 BAND_5: str(options.get(CONF_FOLLOWER_5, DEFAULT_FOLLOWER_5)),
             },
             reader=client,
-            captures_dir=captures_root(hass),
+            captures_dir=captures_dir,
         )
         await entry.runtime_data.control.async_start()
 

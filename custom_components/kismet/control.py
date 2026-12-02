@@ -25,6 +25,7 @@ from homeassistant.util import dt as dt_util
 
 from .alerts import AlertHub
 from .api import KismetAdminClient, KismetClient, KismetError, valid_label
+from .captures import pick_captures_root
 from .const import (
     DEFAULT_CAPTURE_SECONDS,
     DOMAIN,
@@ -299,7 +300,11 @@ class KismetControl:
             except KismetError as err:
                 copies.cancel()
                 raise ControlError(f"Kismet could not take the capture: {err}") from err
-            ha_files = await copies
+            try:
+                ha_files = await copies
+            except Exception:  # noqa: BLE001 - copies must never fail the capture
+                _LOGGER.exception("Copying capture %s into HA failed", label)
+                ha_files = []
         info = {
             "label": result.get("label", label),
             "pre_path": result.get("pre_path"),
@@ -354,10 +359,19 @@ class KismetControl:
 
     async def _copy_streams(self, label: str, macs: list[str], seconds: int) -> list[str]:
         """Record each transmitter's live pcap stream for ``seconds``. Best effort."""
-        if not macs or self.reader is None or self.captures_dir is None:
+        if not macs or self.reader is None:
             return []
-        folder = self.captures_dir / label
-        await self.hass.async_add_executor_job(self._prepare_media, folder)
+        try:
+            if self.captures_dir is None:
+                self.captures_dir = await self.hass.async_add_executor_job(
+                    pick_captures_root, self.hass
+                )
+            folder = self.captures_dir / label
+            await self.hass.async_add_executor_job(self._prepare_media, folder)
+        except OSError as err:
+            # Copies are extra; the capture on the Kismet server must still succeed.
+            _LOGGER.warning("No folder for capture copies, skipping them: %s", err)
+            return []
         results = await asyncio.gather(
             *(self._copy_one(folder, mac, seconds) for mac in macs),
             return_exceptions=True,

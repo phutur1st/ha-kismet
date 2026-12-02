@@ -85,3 +85,47 @@ async def test_download_needs_login_and_is_an_attachment(
 )
 def test_safe_path(tmp_path, label, name, ok) -> None:
     assert (safe_path(tmp_path, label, name) is not None) is ok
+
+
+async def test_unwritable_media_falls_back_and_capture_survives(
+    hass: HomeAssistant, kismet: FakeKismet, admin_entry: MockConfigEntry, tmp_path,
+    frozen,
+) -> None:
+    """/media not writable (container mounts): copies go to <config>/kismet_captures."""
+    from unittest.mock import patch
+
+    from .test_alerts import alert_frame, push
+    from .test_control import ATTACKER, call
+
+    media = tmp_path / "media"
+    media.mkdir()
+    media.chmod(0o500)
+    hass.config.media_dirs = {"local": str(media)}
+    hass.config.config_dir = str(tmp_path / "config")
+    key = "4202770D00000000_020000000066"
+    kismet.devices[ATTACKER] = [
+        {"kismet.device.base.phyname": "IEEE802.11", "kismet.device.base.key": key}
+    ]
+    kismet.pcap_chunks[key] = [b"pcap"]
+    try:
+        await setup(hass, admin_entry)
+        await push(hass, kismet, alert_frame("DEAUTHFLOOD", severity=15, transmitter_mac=ATTACKER))
+        result = await call(hass, "capture", {"mac": [ATTACKER], "label": "fallback"},
+                            return_response=True)
+        expected = tmp_path / "config" / "kismet_captures" / "fallback" / "020000000066.pcapng"
+        assert result["ha_files"] == [str(expected)]
+        listed = await media_source.async_browse_media(hass, "media-source://kismet")
+        assert [c.identifier for c in listed.children] == ["fallback"]
+
+        # Even if writing fails outright, the server capture still succeeds.
+        with patch(
+            "custom_components.kismet.control.KismetControl._prepare_media",
+            side_effect=PermissionError("denied"),
+        ):
+            result = await call(hass, "capture", {"mac": [ATTACKER], "label": "nocopy"},
+                                return_response=True)
+        assert result["ha_files"] == []
+        assert result["pre_path"].endswith("nocopy/pre.pcapng")
+        assert await hass.config_entries.async_unload(admin_entry.entry_id)
+    finally:
+        media.chmod(0o700)

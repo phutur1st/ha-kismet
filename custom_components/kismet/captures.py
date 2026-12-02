@@ -10,14 +10,20 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from http import HTTPStatus
+import logging
 from pathlib import Path
 import re
 
 from aiohttp import hdrs, web
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import HomeAssistant
+from homeassistant.util.hass_dict import HassKey
 
 from .const import DOMAIN
+
+_LOGGER = logging.getLogger(__name__)
+DATA_CAPTURES_ROOT: HassKey[Path] = HassKey(f"{DOMAIN}_captures_root")
+FALLBACK_SUBDIR = "kismet_captures"
 
 MEDIA_SUBDIR = "kismet"
 PCAP_MIME = "application/vnd.tcpdump.pcap"
@@ -27,10 +33,34 @@ _LABEL = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$")
 _FILE = re.compile(r"^[A-Za-z0-9_-]{1,64}\.pcapng$")
 
 
-def captures_root(hass: HomeAssistant) -> Path:
-    """``<media>/kismet``: where capture copies are written."""
+def _media_root(hass: HomeAssistant) -> Path:
     media = hass.config.media_dirs.get("local") or hass.config.path("media")
     return Path(media) / MEDIA_SUBDIR
+
+
+def captures_root(hass: HomeAssistant) -> Path:
+    """Where capture copies live: ``<media>/kismet``, or the fallback picked earlier."""
+    return hass.data.get(DATA_CAPTURES_ROOT) or _media_root(hass)
+
+
+def pick_captures_root(hass: HomeAssistant) -> Path:
+    """Choose a writable folder once; runs in the executor.
+
+    ``<media>/kismet`` is preferred. Container installs often mount ``/media`` read-only
+    or owned by another user; then ``<config>/kismet_captures`` is used instead.
+    """
+    for root in (_media_root(hass), Path(hass.config.path(FALLBACK_SUBDIR))):
+        try:
+            root.mkdir(parents=True, exist_ok=True)
+            probe = root / ".write-test"
+            probe.write_bytes(b"")
+            probe.unlink()
+        except OSError as err:
+            _LOGGER.info("Kismet captures can't use %s: %s", root, err)
+            continue
+        hass.data[DATA_CAPTURES_ROOT] = root
+        return root
+    raise OSError("no writable folder for Kismet capture copies")
 
 
 def safe_path(root: Path, label: str, name: str | None = None) -> Path | None:
