@@ -35,6 +35,7 @@ async def async_setup_entry(
             KismetDevicesSensor(entry),
             KismetAlertRateSensor(entry),
             KismetOpenIncidentsSensor(entry),
+            *([KismetLastCaptureSensor(entry)] if entry.runtime_data.control else []),
             KismetStartedSensor(entry),
             KismetMemorySensor(entry),
         ]
@@ -144,6 +145,34 @@ class KismetOpenIncidentsSensor(KismetServerEntity, SensorEntity):
             ],
             "gap_seconds": int(self._hub.incident_gap),
         }
+
+
+class KismetLastCaptureSensor(KismetServerEntity, SensorEntity):
+    """When the last packet capture was taken, with its files."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+    _attr_icon = "mdi:record-rec"
+
+    def __init__(self, entry: KismetConfigEntry) -> None:
+        super().__init__(entry, "last_capture")
+        assert entry.runtime_data.control is not None
+        self._control = entry.runtime_data.control
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(self._control.async_add_listener(self.async_write_ha_state))
+
+    @property
+    def native_value(self) -> datetime | None:
+        last = self._control.last_capture
+        return datetime.fromisoformat(last["time"]) if last else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        last = self._control.last_capture
+        if not last:
+            return None
+        return {k: v for k, v in last.items() if k != "time"}
 
 
 class KismetStartedSensor(KismetServerEntity, SensorEntity):

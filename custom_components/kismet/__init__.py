@@ -14,13 +14,18 @@ from homeassistant.const import (
     Platform,
 )
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import config_validation as cv, device_registry as dr
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.typing import ConfigType
 
 from .alerts import AlertHub
-from .api import KismetClient, KismetError
+from .api import KismetAdminClient, KismetClient, KismetError
 from .const import (
     CONF_ACTIVE_WINDOW,
+    CONF_ADMIN_KEY,
+    CONF_FOLLOW_INCIDENTS,
+    CONF_FOLLOWER_5,
+    CONF_FOLLOWER_24,
     CONF_INCIDENT_GAP,
     CONF_LOCATION_MARGIN,
     CONF_MIN_SEVERITY,
@@ -28,20 +33,38 @@ from .const import (
     CONF_OWN_ONLY_ALERTS,
     CONF_SENSOR_ZONES,
     DEFAULT_ACTIVE_WINDOW,
+    DEFAULT_FOLLOWER_5,
+    DEFAULT_FOLLOWER_24,
     DEFAULT_INCIDENT_GAP,
     DEFAULT_LOCATION_MARGIN,
     DEFAULT_MIN_SEVERITY,
     DEFAULT_OWN_ONLY_ALERTS,
     DEFAULT_SCAN_INTERVAL,
+    DOMAIN,
 )
+from .control import BAND_5, BAND_24, KismetControl
 from .coordinator import KismetCoordinator, clear_source_issues
 from .entity import server_device_info
 from .eventstream import KismetEventStream
 from .location import parse_zones
+from .services import async_setup_services
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.EVENT, Platform.SENSOR]
+PLATFORMS: list[Platform] = [
+    Platform.BINARY_SENSOR,
+    Platform.BUTTON,
+    Platform.EVENT,
+    Platform.SENSOR,
+]
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the integration's actions."""
+    async_setup_services(hass)
+    return True
 
 
 @dataclass(slots=True)
@@ -54,6 +77,8 @@ class KismetRuntimeData:
     stream: KismetEventStream
     alert_headers: list[str]
     server_device_id: str | None = None
+    # Only with an admin key (channel control, captures, MAC watch).
+    control: KismetControl | None = None
 
 
 type KismetConfigEntry = ConfigEntry[KismetRuntimeData]
@@ -120,6 +145,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: KismetConfigEntry) -> bo
         stream=stream,
         alert_headers=headers,
     )
+    if entry.data.get(CONF_ADMIN_KEY):
+        admin = KismetAdminClient(
+            async_get_clientsession(hass, verify_ssl=entry.data.get(CONF_VERIFY_SSL, True)),
+            entry.data[CONF_URL],
+            entry.data[CONF_ADMIN_KEY],
+            verify_ssl=entry.data.get(CONF_VERIFY_SSL, True),
+        )
+        entry.runtime_data.control = KismetControl(
+            hass,
+            entry,
+            admin,
+            hub,
+            coordinator,
+            follow=bool(options.get(CONF_FOLLOW_INCIDENTS, False)),
+            followers={
+                BAND_24: str(options.get(CONF_FOLLOWER_24, DEFAULT_FOLLOWER_24)),
+                BAND_5: str(options.get(CONF_FOLLOWER_5, DEFAULT_FOLLOWER_5)),
+            },
+        )
+        await entry.runtime_data.control.async_start()
+
     # Register the server first so host devices can point at it with via_device_id.
     server = dr.async_get(hass).async_get_or_create(
         config_entry_id=entry.entry_id, **server_device_info(entry)
@@ -142,5 +188,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: KismetConfigEntry) -> b
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
         await entry.runtime_data.stream.async_stop()
+        if entry.runtime_data.control is not None:
+            await entry.runtime_data.control.async_stop()
         entry.runtime_data.hub.async_shutdown()
     return unloaded

@@ -15,6 +15,13 @@ CONF_OWN_ONLY_ALERTS: Final = "own_only_alerts"
 CONF_INCIDENT_GAP: Final = "incident_gap"
 CONF_SENSOR_ZONES: Final = "sensor_zones"
 CONF_LOCATION_MARGIN: Final = "location_margin"
+# Admin-role key for channel control and captures (0.3.0). Kept in entry.data, separate
+# from the readonly key, so it can be revoked on its own.
+CONF_ADMIN_KEY: Final = "admin_key"
+CONF_REMOVE_ADMIN_KEY: Final = "remove_admin_key"
+CONF_FOLLOW_INCIDENTS: Final = "follow_incidents"
+CONF_FOLLOWER_24: Final = "follower_24"
+CONF_FOLLOWER_5: Final = "follower_5"
 
 DEFAULT_PORT: Final = 2501
 DEFAULT_SCAN_INTERVAL: Final = 30
@@ -26,6 +33,18 @@ DEFAULT_SOURCE_GRACE: Final = 120
 DEFAULT_OWN_ONLY_ALERTS: Final = ("CHANCHANGE", "BEACONRATE", "PROBECHAN", "BCMWPSMONITOR")
 DEFAULT_INCIDENT_GAP: Final = 300
 DEFAULT_LOCATION_MARGIN: Final = 6
+DEFAULT_FOLLOWER_24: Final = "fhd-24"
+DEFAULT_FOLLOWER_5: Final = "fhd-5"
+
+# Channel locks always expire.
+DEFAULT_LOCK_DURATION: Final = 600
+MIN_LOCK_DURATION: Final = 30
+MAX_LOCK_DURATION: Final = 3600
+# Kismet clamps the post window of a ring snapshot to 60 s.
+DEFAULT_CAPTURE_SECONDS: Final = 30
+MAX_CAPTURE_SECONDS: Final = 60
+# Incidents at or above this level are followed automatically.
+FOLLOW_MIN_SEVERITY: Final = 15
 
 MIN_SCAN_INTERVAL: Final = 10
 MAX_SCAN_INTERVAL: Final = 300
@@ -43,6 +62,7 @@ WS_HEARTBEAT: Final = 30
 
 EVENT_KISMET_ALERT: Final = "kismet_alert"
 EVENT_KISMET_INCIDENT: Final = "kismet_incident"
+EVENT_KISMET_CAPTURE: Final = "kismet_capture"
 
 INCIDENT_OPENED: Final = "opened"
 INCIDENT_ESCALATED: Final = "escalated"

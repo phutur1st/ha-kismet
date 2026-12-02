@@ -7,6 +7,8 @@ The API key is only ever sent in the ``KISMET`` cookie header, never in a URL.
 from __future__ import annotations
 
 import asyncio
+import json
+import re
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -30,6 +32,26 @@ DEVICE_FIELDS = [
 ]
 PATH_EVENTBUS = "/eventbus/events.ws"
 
+# Admin-role endpoints (0.3.0). KismetAdminClient has one method per path and nothing
+# generic, so the admin key can't be used for anything else from this code.
+PATH_SET_CHANNEL = "/datasource/by-uuid/{uuid}/set_channel.cmd"
+PATH_SET_HOP = "/datasource/by-uuid/{uuid}/set_hop.cmd"
+PATH_MAC_ALERT = "/devices/alerts/mac/{kind}/{op}.cmd"
+PATH_SNAPSHOT = "/logging/pcapng_ring/snapshot/{label}.cmd"
+MAC_ALERT_KINDS = ("found", "lost", "both")
+# The snapshot call returns only after its post window (at most 60 s).
+SNAPSHOT_EXTRA_TIMEOUT = 30
+
+_UUID = re.compile(r"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$")
+_CHANNEL = re.compile(r"^[0-9A-Za-z+-]{1,16}$")
+_MAC = re.compile(r"^[0-9A-F]{2}(:[0-9A-F]{2}){5}$")
+_LABEL = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,62}[A-Za-z0-9_-]$|^[A-Za-z0-9_-]$")
+
+
+def valid_label(label: str) -> bool:
+    """Kismet's snapshot label rules: [A-Za-z0-9_.-], 1-64 chars, no leading/trailing dot or '..'."""
+    return bool(_LABEL.match(label)) and ".." not in label
+
 
 class KismetError(Exception):
     """Base error."""
@@ -45,6 +67,10 @@ class KismetAuthError(KismetError):
 
 class KismetNotKismetError(KismetError):
     """The server answered but does not look like Kismet."""
+
+
+class KismetCommandError(KismetError):
+    """Kismet refused an admin command (HTTP 4xx/5xx with a reason)."""
 
 
 def normalize_url(url: str) -> str:
@@ -183,3 +209,69 @@ class KismetClient:
             raise KismetConnectionError(f"handshake HTTP {err.status}") from err
         except (aiohttp.ClientError, TimeoutError) as err:
             raise KismetConnectionError(str(err)) from err
+
+
+class KismetAdminClient(KismetClient):
+    """The admin-role calls used for channel control and captures."""
+
+    async def _command(
+        self, path: str, body: dict[str, Any], *, limit: float = REQUEST_TIMEOUT
+    ) -> str:
+        try:
+            async with asyncio.timeout(limit):
+                resp = await self._session.post(
+                    f"{self.url}{path}",
+                    headers=self._headers,
+                    json=body,
+                    ssl=self._ssl,
+                    allow_redirects=False,
+                )
+                async with resp:
+                    text = await resp.text()
+                    if resp.status in (401, 403):
+                        raise KismetAuthError(f"HTTP {resp.status}")
+                    if resp.status != 200:
+                        raise KismetCommandError(
+                            f"HTTP {resp.status}: {text.strip()[:200]}"
+                        )
+                    return text
+        except TimeoutError as err:
+            raise KismetConnectionError(f"timeout on {path}") from err
+        except aiohttp.ClientError as err:
+            raise KismetConnectionError(str(err)) from err
+
+    async def set_channel(self, uuid: str, channel: str) -> None:
+        """Lock a datasource on one channel."""
+        if not _UUID.match(uuid) or not _CHANNEL.match(channel):
+            raise ValueError("bad datasource uuid or channel")
+        await self._command(PATH_SET_CHANNEL.format(uuid=uuid), {"channel": channel})
+
+    async def set_hop(self, uuid: str) -> None:
+        """Resume hopping on the datasource's existing channel list."""
+        if not _UUID.match(uuid):
+            raise ValueError("bad datasource uuid")
+        await self._command(PATH_SET_HOP.format(uuid=uuid), {})
+
+    async def mac_alert(self, mac: str, kind: str, *, add: bool) -> None:
+        """Add or remove a MAC on Kismet's found/lost watch list (runtime only)."""
+        if not _MAC.match(mac) or kind not in MAC_ALERT_KINDS:
+            raise ValueError("bad MAC or watch type")
+        path = PATH_MAC_ALERT.format(kind=kind, op="add" if add else "remove")
+        await self._command(path, {"mac": mac})
+
+    async def snapshot(self, label: str, post_seconds: int) -> dict[str, Any]:
+        """Save the packet ring plus the next ``post_seconds`` to pcapng on the server."""
+        if not valid_label(label):
+            raise ValueError("bad snapshot label")
+        text = await self._command(
+            PATH_SNAPSHOT.format(label=label),
+            {"post_seconds": int(post_seconds)},
+            limit=post_seconds + SNAPSHOT_EXTRA_TIMEOUT,
+        )
+        try:
+            data = json.loads(text)
+        except ValueError as err:
+            raise KismetNotKismetError("snapshot response is not JSON") from err
+        if not isinstance(data, dict):
+            raise KismetNotKismetError("snapshot response is not an object")
+        return data

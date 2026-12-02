@@ -41,8 +41,12 @@ async def async_setup_entry(
     @callback
     def _add_sources() -> None:
         new = new_source_uuids(entry, known)
-        if new:
-            async_add_entities(KismetSourceRunningSensor(entry, u) for u in new)
+        if not new:
+            return
+        sensors: list[BinarySensorEntity] = [KismetSourceRunningSensor(entry, u) for u in new]
+        if entry.runtime_data.control is not None:
+            sensors += [KismetChannelLockSensor(entry, u) for u in new]
+        async_add_entities(sensors)
 
     _add_sources()
     entry.async_on_unload(entry.runtime_data.coordinator.async_add_listener(_add_sources))
@@ -149,3 +153,27 @@ class KismetActiveSensor(BinarySensorEntity):
         if self._group in ACTIVE_GROUPS:
             attrs["headers"] = sorted(ACTIVE_GROUPS[self._group])
         return attrs
+
+
+class KismetChannelLockSensor(KismetSourceEntity, BinarySensorEntity):
+    """On while the integration holds this datasource on one channel."""
+
+    _attr_icon = "mdi:lock-outline"
+
+    def __init__(self, entry: KismetConfigEntry, uuid: str) -> None:
+        super().__init__(entry, uuid, "channel_locked")
+        assert entry.runtime_data.control is not None
+        self._control = entry.runtime_data.control
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(self._control.async_add_listener(self.async_write_ha_state))
+
+    @property
+    def is_on(self) -> bool:
+        return self._uuid in self._control.locks
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        lock = self._control.locks.get(self._uuid)
+        return lock.as_dict() if lock else None

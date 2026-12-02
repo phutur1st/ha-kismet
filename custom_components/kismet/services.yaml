@@ -1,0 +1,109 @@
+lock_channel:
+  fields:
+    datasource:
+      required: true
+      example: fhd-5
+      selector:
+        text:
+    channel:
+      required: true
+      example: "40"
+      selector:
+        text:
+    duration:
+      default: 600
+      selector:
+        number:
+          min: 30
+          max: 3600
+          unit_of_measurement: s
+          mode: box
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: kismet
+resume_hop:
+  fields:
+    datasource:
+      required: true
+      example: fhd-5
+      selector:
+        text:
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: kismet
+capture:
+  fields:
+    label:
+      example: test-burst-1
+      selector:
+        text:
+    post_seconds:
+      default: 30
+      selector:
+        number:
+          min: 1
+          max: 60
+          unit_of_measurement: s
+          mode: box
+    datasource:
+      example: fhd-5
+      selector:
+        text:
+    channel:
+      example: "40"
+      selector:
+        text:
+    duration:
+      default: 600
+      selector:
+        number:
+          min: 30
+          max: 3600
+          unit_of_measurement: s
+          mode: box
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: kismet
+watch_mac:
+  fields:
+    mac:
+      required: true
+      example: "02:00:00:00:00:66"
+      selector:
+        text:
+    type:
+      default: both
+      selector:
+        select:
+          options:
+            - found
+            - lost
+            - both
+          translation_key: watch_type
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: kismet
+unwatch_mac:
+  fields:
+    mac:
+      required: true
+      example: "02:00:00:00:00:66"
+      selector:
+        text:
+    type:
+      default: both
+      selector:
+        select:
+          options:
+            - found
+            - lost
+            - both
+          translation_key: watch_type
+    config_entry_id:
+      selector:
+        config_entry:
+          integration: kismet

@@ -19,6 +19,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 import voluptuous as vol
 
 from .api import (
+    KismetAdminClient,
     KismetAuthError,
     KismetClient,
     KismetConnectionError,
@@ -27,15 +28,22 @@ from .api import (
 )
 from .const import (
     CONF_ACTIVE_WINDOW,
+    CONF_ADMIN_KEY,
     CONF_EXPECTED_SOURCES,
+    CONF_FOLLOW_INCIDENTS,
+    CONF_FOLLOWER_5,
+    CONF_FOLLOWER_24,
     CONF_INCIDENT_GAP,
     CONF_LOCATION_MARGIN,
     CONF_MIN_SEVERITY,
     CONF_OWN_BSSIDS,
     CONF_OWN_ONLY_ALERTS,
+    CONF_REMOVE_ADMIN_KEY,
     CONF_SENSOR_ZONES,
     CONF_SOURCE_GRACE,
     DEFAULT_ACTIVE_WINDOW,
+    DEFAULT_FOLLOWER_5,
+    DEFAULT_FOLLOWER_24,
     DEFAULT_INCIDENT_GAP,
     DEFAULT_LOCATION_MARGIN,
     DEFAULT_MIN_SEVERITY,
@@ -77,7 +85,28 @@ async def validate_input(
 
 
 class AdminKeyError(Exception):
-    """v1 is read-only and refuses admin keys."""
+    """The main key must be readonly; admin keys go in the separate option."""
+
+
+async def validate_admin_key(
+    hass: HomeAssistant, url: str, admin_key: str, verify_ssl: bool
+) -> str | None:
+    """Return an error code, or None if the key has the admin role."""
+    client = KismetAdminClient(
+        async_get_clientsession(hass, verify_ssl=verify_ssl),
+        url,
+        admin_key,
+        verify_ssl=verify_ssl,
+    )
+    try:
+        if not await client.is_admin_key():
+            return "not_admin_key"
+    except KismetConnectionError:
+        return "cannot_connect"
+    except Exception:
+        _LOGGER.exception("Unexpected error checking the Kismet admin key")
+        return "unknown"
+    return None
 
 
 def _errors_for(err: Exception) -> str:
@@ -240,7 +269,20 @@ class KismetOptionsFlow(OptionsFlow):
     ) -> ConfigFlowResult:
         """Single options step."""
         errors: dict[str, str] = {}
+        entry = self.config_entry
+        has_admin = bool(entry.data.get(CONF_ADMIN_KEY))
         if user_input is not None:
+            new_admin = (user_input.pop(CONF_ADMIN_KEY, "") or "").strip()
+            remove_admin = bool(user_input.pop(CONF_REMOVE_ADMIN_KEY, False))
+            if new_admin and not remove_admin:
+                error = await validate_admin_key(
+                    self.hass,
+                    entry.data[CONF_URL],
+                    new_admin,
+                    entry.data.get(CONF_VERIFY_SSL, True),
+                )
+                if error:
+                    errors[CONF_ADMIN_KEY] = error
             try:
                 user_input[CONF_OWN_BSSIDS] = sorted(
                     {normalize_mac(m) for m in user_input.get(CONF_OWN_BSSIDS, [])}
@@ -257,6 +299,15 @@ class KismetOptionsFlow(OptionsFlow):
                 errors[CONF_SENSOR_ZONES] = "invalid_zones"
             user_input[CONF_SENSOR_ZONES] = zones_text.strip()
             if not errors:
+                data = dict(entry.data)
+                if remove_admin:
+                    data.pop(CONF_ADMIN_KEY, None)
+                elif new_admin:
+                    data[CONF_ADMIN_KEY] = new_admin
+                # The key lives in data, never in options; one update, one reload.
+                self.hass.config_entries.async_update_entry(
+                    entry, data=data, options=user_input
+                )
                 return self.async_create_entry(data=user_input)
 
         options = {**self.config_entry.options, **(user_input or {})}
@@ -361,6 +412,37 @@ class KismetOptionsFlow(OptionsFlow):
                 vol.Optional(
                     CONF_SENSOR_ZONES, default=options.get(CONF_SENSOR_ZONES, "")
                 ): selector.TextSelector(selector.TextSelectorConfig(multiline=True)),
+                # Admin key: never prefilled; empty keeps the current one.
+                vol.Optional(CONF_ADMIN_KEY): PASSWORD,
+                **(
+                    {vol.Optional(CONF_REMOVE_ADMIN_KEY, default=False): bool}
+                    if has_admin
+                    else {}
+                ),
+                vol.Optional(
+                    CONF_FOLLOW_INCIDENTS,
+                    default=bool(options.get(CONF_FOLLOW_INCIDENTS, False)),
+                ): bool,
+                vol.Optional(
+                    CONF_FOLLOWER_24,
+                    default=options.get(CONF_FOLLOWER_24, DEFAULT_FOLLOWER_24),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=sorted(names | {DEFAULT_FOLLOWER_24}),
+                        custom_value=True,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
+                vol.Optional(
+                    CONF_FOLLOWER_5,
+                    default=options.get(CONF_FOLLOWER_5, DEFAULT_FOLLOWER_5),
+                ): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=sorted(names | {DEFAULT_FOLLOWER_5}),
+                        custom_value=True,
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
                 vol.Required(
                     CONF_LOCATION_MARGIN,
                     default=options.get(CONF_LOCATION_MARGIN, DEFAULT_LOCATION_MARGIN),
@@ -379,5 +461,8 @@ class KismetOptionsFlow(OptionsFlow):
             step_id="init",
             data_schema=schema,
             errors=errors,
-            description_placeholders={"hosts": ", ".join(hosts) or "none yet"},
+            description_placeholders={
+                "hosts": ", ".join(hosts) or "none yet",
+                "admin": "set" if has_admin else "not set",
+            },
         )

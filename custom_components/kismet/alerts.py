@@ -62,6 +62,8 @@ class Incident:
     last_text: str = ""
     # Why the latest "escalated" fired: "severity" or "own_network".
     escalation: str | None = None
+    # Label of the packet capture taken for this incident, if any.
+    capture_label: str | None = None
     cancel: CALLBACK_TYPE | None = None
 
     @property
@@ -123,6 +125,7 @@ class Incident:
             "channels": list(self.channels),
             "own_network": self.own_network,
             "escalation": self.escalation,
+            "capture_label": self.capture_label,
             "location": loc.label if loc else None,
             "location_margin_db": loc.margin_db if loc else None,
             "signals": dict(loc.signals) if loc else None,
@@ -407,6 +410,15 @@ class AlertHub:
         cutoff = dt_util.utcnow().timestamp() - ALERT_RATE_WINDOW
         del self._neighbor_rate[: bisect_left(self._neighbor_rate, cutoff)]
         return len(self._neighbor_rate)
+
+    @callback
+    def set_capture_label(self, incident_id: str, label: str) -> None:
+        """Record a capture on an open incident; later phase events carry it."""
+        for incident in self.incidents.values():
+            if incident.id == incident_id:
+                incident.capture_label = label
+                self._notify(None, None)
+                return
 
     def open_incidents(self) -> list[Incident]:
         """Open incidents, newest activity first."""

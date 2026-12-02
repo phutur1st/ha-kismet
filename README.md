@@ -1,7 +1,8 @@
 # Kismet WIDS for Home Assistant
 
-A read-only Home Assistant integration for a [Kismet](https://www.kismetwireless.net/)
-wireless IDS server and its remote capture sensors.
+A Home Assistant integration for a [Kismet](https://www.kismetwireless.net/) wireless
+IDS server and its remote capture sensors. It reads with a `readonly` key. An optional
+second key with the `admin` role adds channel control and packet captures.
 
 - Live alerts over Kismet's eventbus websocket (no polling delay), as a `kismet_alert` bus
   event and an `event` entity.
@@ -16,7 +17,9 @@ wireless IDS server and its remote capture sensors.
   running, packets/min, channel and last-error entities for each datasource.
 - A server device with device count, alert rate, start time and eventbus connectivity.
 - Repairs issues when a datasource you expect to be up is down.
-- Diagnostics download with the API key redacted.
+- Optional, with an admin key: **lock a radio on a channel**, **capture packets** from
+  Kismet's ring buffer, **watch a MAC**, and **follow incidents** automatically.
+- Diagnostics download with the API keys redacted.
 
 Tested against Kismet **2026-10-R1** and Home Assistant **2026.10**.
 
@@ -164,6 +167,7 @@ data:
   channels: ["11"]
   own_network: false
   escalation: null          # on escalated: severity / own_network
+  capture_label: null       # set once a capture was taken for this incident
   location: bedroom end
   location_margin_db: 9.0
   signals: {"fhd2-5": -51, "u6l-5": -60}
@@ -211,6 +215,78 @@ If the websocket drops, the integration reconnects with exponential backoff (1 s
 60 s). It then replays alerts it missed during the outage, up to 15 minutes back, with
 `backfilled: true` and duplicates removed.
 
+## Admin key: channel control and captures (optional)
+
+Everything above works with the `readonly` key. To also lock radios and capture
+packets, create a second Kismet API key with the **`admin`** role (for example named
+`ha-control`) and enter it in the integration's options under **Admin key**. It's
+checked against `/session/check_login`, stored in the config entry's data (never in
+options) and redacted from diagnostics. Leave the field empty to keep the current key,
+or tick **Remove the admin key** to take it out.
+
+**Kismet has no narrower role:** anyone who gets this key out of Home Assistant's
+storage or a backup has full control of Kismet. The integration only ever calls these
+endpoints with it:
+
+| Endpoint | Used for |
+|---|---|
+| `/datasource/by-uuid/<uuid>/set_channel.cmd` | lock a channel |
+| `/datasource/by-uuid/<uuid>/set_hop.cmd` | resume hopping |
+| `/devices/alerts/mac/<found/lost/both>/<add/remove>.cmd` | MAC watch list |
+| `/logging/pcapng_ring/snapshot/<label>.cmd` | packet capture |
+
+Captures need Kismet's `pcapng_ring` log enabled (`log_types=kismet,pcapng_ring`). A
+capture saves the ring (the last few minutes of packets from all sources) plus the next
+N seconds, at most 60, as `pre.pcapng` and `post.pcapng` in
+`<pcapng_ring_persist_dir>/<label>/` on the Kismet server.
+
+### Actions
+
+| Action | Fields |
+|---|---|
+| `kismet.lock_channel` | `datasource` (name, e.g. `fhd-5`), `channel`, `duration` (30–3600 s, default 600) |
+| `kismet.resume_hop` | `datasource` |
+| `kismet.capture` | `label` (optional), `post_seconds` (1–60, default 30), optional `datasource` + `channel` to lock first. Returns the file paths as a response. |
+| `kismet.watch_mac` / `kismet.unwatch_mac` | `mac`, `type` (`found`, `lost` or `both`). Kismet raises DEVICEFOUND/DEVICELOST; the list lasts until Kismet restarts |
+
+Every lock expires. Hopping is restored when the lock ends, when the integration
+unloads, and at startup for any lock an earlier run left behind (recorded in HA
+storage).
+
+### Entities (only with an admin key)
+
+- **Lock and capture** button: locks the follower radio on the newest open incident's
+  channel until the incident closes, and takes a capture labelled with the incident id.
+  With no open incident it only takes a capture.
+- **Last capture** sensor: time of the last capture, with `label`, `pre_path`,
+  `post_path` and `incident_id`.
+- Per datasource: **… channel locked** (with `channel`, `until`, `reason`) and a
+  **… resume hopping** button.
+
+### Follow incidents
+
+With **Follow incidents** on (off by default), an incident at high or above, or one that
+escalates because it first involves your own network, makes the integration:
+
+1. lock the follower radio for the incident's band (**2.4 GHz follower**, default
+   `fhd-24`; **5 GHz follower**, default `fhd-5`) on the incident's channel,
+2. take a capture labelled with the incident id; the incident's later events carry it
+   as `capture_label`,
+3. resume hopping when the incident closes (or after an hour at most).
+
+Each incident is followed once. A `kismet_capture` event fires for every capture:
+
+```yaml
+event_type: kismet_capture
+data:
+  label: 9041b2e6075f-1796216141-20261202-135500
+  pre_path: /data/captures/9041b2e6075f-1796216141-20261202-135500/pre.pcapng
+  post_path: /data/captures/9041b2e6075f-1796216141-20261202-135500/post.pcapng
+  post_seconds: 30
+  reason: incident          # incident / button / manual
+  incident_id: 9041b2e6075f-1796216141
+```
+
 ## Development
 
 ```bash
@@ -224,9 +300,8 @@ real server. The design and the checked Kismet endpoint list are in
 
 ## Roadmap
 
-Phase 2 (not implemented): an optional second key with the Kismet `admin` role for
-pausing and resuming datasources and for locking a channel or resuming hopping. See
-docs/design.md §9.
+Not implemented: pausing and resuming datasources, device names and tags. See
+docs/design-admin.md.
 
 ## License
 

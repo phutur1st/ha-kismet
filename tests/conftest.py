@@ -91,6 +91,11 @@ class FakeKismet:
         self.device_lookups: list[str] = []
         self.device_error: Exception | None = None
         self.admin = False
+        # Admin-key calls (0.3.0): ("set_channel", uuid, channel), ("set_hop", uuid), ...
+        self.admin_key_ok = True
+        self.admin_calls: list[tuple] = []
+        self.admin_error: Exception | None = None
+        self.snapshot_delay = 0.0
         self.sockets: list[FakeWebSocket] = []
         self.ws_errors: list[Exception] = []
         self.status_error: Exception | None = None
@@ -124,6 +129,30 @@ class FakeKismet:
     async def is_admin_key(self) -> bool:
         return self.admin
 
+    async def admin_is_admin_key(self) -> bool:
+        return self.admin_key_ok
+
+    def _admin(self, *call: Any) -> None:
+        self.admin_calls.append(call)
+        if self.admin_error:
+            raise self.admin_error
+
+    async def set_channel(self, uuid: str, channel: str) -> None:
+        self._admin("set_channel", uuid, channel)
+
+    async def set_hop(self, uuid: str) -> None:
+        self._admin("set_hop", uuid)
+
+    async def mac_alert(self, mac: str, kind: str, *, add: bool) -> None:
+        self._admin("watch" if add else "unwatch", mac, kind)
+
+    async def snapshot(self, label: str, post_seconds: int) -> dict[str, Any]:
+        self._admin("snapshot", label, post_seconds)
+        if self.snapshot_delay:
+            await asyncio.sleep(self.snapshot_delay)
+        base = f"/data/captures/{label}"
+        return {"label": label, "pre_path": f"{base}/pre.pcapng", "post_path": f"{base}/post.pcapng"}
+
     async def ws_connect(self, heartbeat: float) -> FakeWebSocket:
         if self.ws_errors:
             raise self.ws_errors.pop(0)
@@ -142,7 +171,13 @@ def kismet() -> Generator[FakeKismet]:
     """Patch KismetClient network methods with an in-memory fake."""
     fake = FakeKismet()
     target = "custom_components.kismet.api.KismetClient"
+    admin = "custom_components.kismet.api.KismetAdminClient"
     with (
+        patch(f"{admin}.is_admin_key", side_effect=fake.admin_is_admin_key),
+        patch(f"{admin}.set_channel", side_effect=fake.set_channel),
+        patch(f"{admin}.set_hop", side_effect=fake.set_hop),
+        patch(f"{admin}.mac_alert", side_effect=fake.mac_alert),
+        patch(f"{admin}.snapshot", side_effect=fake.snapshot),
         patch(f"{target}.get_status", side_effect=fake.get_status),
         patch(f"{target}.get_sources", side_effect=fake.get_sources),
         patch(
@@ -167,6 +202,26 @@ def config_entry() -> MockConfigEntry:
         title="Kismet",
         unique_id=TEST_URL,
         data={"url": TEST_URL, "api_key": TEST_KEY, "verify_ssl": True},
+        options={},
+    )
+
+
+TEST_ADMIN_KEY = "test-admin-key"
+
+
+@pytest.fixture
+def admin_entry() -> MockConfigEntry:
+    """A Kismet config entry with an admin key."""
+    return MockConfigEntry(
+        domain=DOMAIN,
+        title="Kismet",
+        unique_id=TEST_URL,
+        data={
+            "url": TEST_URL,
+            "api_key": TEST_KEY,
+            "verify_ssl": True,
+            "admin_key": TEST_ADMIN_KEY,
+        },
         options={},
     )
 

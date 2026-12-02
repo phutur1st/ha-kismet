@@ -9,8 +9,9 @@ from homeassistant.const import CONF_API_KEY
 from homeassistant.core import HomeAssistant
 
 from . import KismetConfigEntry
+from .const import CONF_ADMIN_KEY
 
-TO_REDACT = {CONF_API_KEY}
+TO_REDACT = {CONF_API_KEY, CONF_ADMIN_KEY}
 
 STATUS_KEYS = (
     "kismet.system.version",
@@ -78,4 +79,14 @@ async def async_get_config_entry_diagnostics(
             "active": {name: hub.is_active(name) for name in hub.groups},
             "known_headers": runtime.alert_headers,
         },
+        "control": (
+            {
+                "locks": {u: lock.as_dict() for u, lock in runtime.control.locks.items()},
+                "last_capture": runtime.control.last_capture,
+                "follow": runtime.control.follow,
+                "followers": runtime.control.followers,
+            }
+            if runtime.control
+            else None
+        ),
     }

@@ -59,7 +59,12 @@
           "own_only_alerts": "Own-only alert types",
           "incident_gap": "Incident gap",
           "sensor_zones": "Sensor zones",
-          "location_margin": "Location margin"
+          "location_margin": "Location margin",
+          "admin_key": "Admin key (optional)",
+          "remove_admin_key": "Remove the admin key",
+          "follow_incidents": "Follow incidents",
+          "follower_24": "2.4 GHz follower",
+          "follower_5": "5 GHz follower"
         },
         "data_description": {
           "active_window": "How long an alert keeps the \"… active\" binary sensors on.",
@@ -69,13 +74,21 @@
           "own_only_alerts": "These alert types only count when they involve one of your BSSIDs. Others are marked as neighbor alerts: they still fire kismet_alert, but don't switch sensors on, open incidents or count toward the alert rate.",
           "incident_gap": "Alerts from one transmitter belong to the same incident until it has been quiet this long.",
           "sensor_zones": "`name: zone` per sensor host or datasource, one per line or separated by commas, for example `u6l: server end, fhd2: bedroom end`. Sensor hosts: {hosts}. Leave empty to turn location off.",
-          "location_margin": "How much stronger the best zone must be heard than the next to name it; otherwise the location is \"between\" them."
+          "location_margin": "How much stronger the best zone must be heard than the next to name it; otherwise the location is \"between\" them.",
+          "admin_key": "A separate Kismet API key with the admin role, for channel locks, packet captures and the MAC watch list. Currently {admin}. Leave empty to keep it. Anyone who obtains this key has full control of Kismet.",
+          "remove_admin_key": "Removes channel control and captures from Home Assistant. Revoke the key in Kismet as well.",
+          "follow_incidents": "Needs the admin key. When an incident at high or above opens, or one first involves your own network, lock the follower radio for its band on the incident's channel until the incident closes, and take a packet capture.",
+          "follower_24": "Datasource that follows 2.4 GHz incidents. A full-spectrum hopper works best.",
+          "follower_5": "Datasource that follows 5 GHz incidents."
         }
       }
     },
     "error": {
       "invalid_mac": "Each BSSID must be a MAC address like 90:41:B2:E6:07:5F.",
-      "invalid_zones": "Each entry must look like `name: zone`, one per line or separated by commas."
+      "invalid_zones": "Each entry must look like `name: zone`, one per line or separated by commas.",
+      "not_admin_key": "This key doesn't have the Kismet admin role.",
+      "cannot_connect": "Failed to connect to Kismet.",
+      "unknown": "Unexpected error."
     }
   },
   "selector": {
@@ -86,6 +99,13 @@
         "medium": "Medium",
         "high": "High",
         "critical": "Critical"
+      }
+    },
+    "watch_type": {
+      "options": {
+        "found": "Found",
+        "lost": "Lost",
+        "both": "Found and lost"
       }
     }
   },
@@ -108,6 +128,9 @@
       },
       "active_any_alert": {
         "name": "Any alert active"
+      },
+      "channel_locked": {
+        "name": "{source} channel locked"
       }
     },
     "sensor": {
@@ -134,6 +157,9 @@
       },
       "open_incidents": {
         "name": "Open incidents"
+      },
+      "last_capture": {
+        "name": "Last capture"
       }
     },
     "event": {
@@ -159,12 +185,124 @@
           }
         }
       }
+    },
+    "button": {
+      "lock_and_capture": {
+        "name": "Lock and capture"
+      },
+      "resume_hop": {
+        "name": "{source} resume hopping"
+      }
     }
   },
   "issues": {
     "source_down": {
       "title": "Kismet datasource {name} is down",
       "description": "The expected Kismet datasource **{name}** is down: {reason}.\n\nCheck the sensor host and its capture tool. This issue clears by itself when the datasource is running again. To stop watching this datasource, remove it from the integration options."
+    }
+  },
+  "services": {
+    "lock_channel": {
+      "name": "Lock channel",
+      "description": "Hold a datasource on one channel for a limited time. Needs the admin key.",
+      "fields": {
+        "datasource": {
+          "name": "Datasource",
+          "description": "Datasource name, for example fhd-5."
+        },
+        "channel": {
+          "name": "Channel",
+          "description": "Channel number, for example 40."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "Hopping resumes after this long."
+        },
+        "config_entry_id": {
+          "name": "Kismet server",
+          "description": "Only needed with more than one Kismet server."
+        }
+      }
+    },
+    "resume_hop": {
+      "name": "Resume hopping",
+      "description": "End a channel lock, or put a datasource back to hopping.",
+      "fields": {
+        "datasource": {
+          "name": "Datasource",
+          "description": "Datasource name, for example fhd-5."
+        },
+        "config_entry_id": {
+          "name": "Kismet server",
+          "description": "Only needed with more than one Kismet server."
+        }
+      }
+    },
+    "capture": {
+      "name": "Capture packets",
+      "description": "Save Kismet's packet ring (the last few minutes) plus the next seconds to pcapng files on the Kismet server. Optionally lock a datasource on a channel first. Needs the admin key.",
+      "fields": {
+        "label": {
+          "name": "Label",
+          "description": "Folder name for the capture: letters, digits, '-', '_' and '.'. Defaults to the time."
+        },
+        "post_seconds": {
+          "name": "Seconds after",
+          "description": "How long to keep capturing after the call, at most 60."
+        },
+        "datasource": {
+          "name": "Lock datasource",
+          "description": "Optional: lock this datasource first (needs a channel)."
+        },
+        "channel": {
+          "name": "Lock channel",
+          "description": "Channel to lock the datasource on."
+        },
+        "duration": {
+          "name": "Duration",
+          "description": "Hopping resumes after this long."
+        },
+        "config_entry_id": {
+          "name": "Kismet server",
+          "description": "Only needed with more than one Kismet server."
+        }
+      }
+    },
+    "watch_mac": {
+      "name": "Watch MAC",
+      "description": "Raise a Kismet alert when this MAC appears or disappears. Lasts until Kismet restarts. Needs the admin key.",
+      "fields": {
+        "mac": {
+          "name": "MAC address",
+          "description": "Transmitter to watch."
+        },
+        "type": {
+          "name": "Alert on",
+          "description": "Found, lost or both."
+        },
+        "config_entry_id": {
+          "name": "Kismet server",
+          "description": "Only needed with more than one Kismet server."
+        }
+      }
+    },
+    "unwatch_mac": {
+      "name": "Stop watching MAC",
+      "description": "Remove a MAC from Kismet's watch list.",
+      "fields": {
+        "mac": {
+          "name": "MAC address",
+          "description": "Transmitter to stop watching."
+        },
+        "type": {
+          "name": "Alert on",
+          "description": "Found, lost or both."
+        },
+        "config_entry_id": {
+          "name": "Kismet server",
+          "description": "Only needed with more than one Kismet server."
+        }
+      }
     }
   }
 }
