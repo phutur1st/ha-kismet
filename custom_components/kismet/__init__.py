@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import logging
-from pathlib import Path
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
@@ -21,6 +20,7 @@ from homeassistant.helpers.typing import ConfigType
 
 from .alerts import AlertHub
 from .api import KismetAdminClient, KismetClient, KismetError
+from .captures import KismetCaptureView, captures_root
 from .const import (
     CONF_ACTIVE_WINDOW,
     CONF_ADMIN_KEY,
@@ -63,8 +63,9 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register the integration's actions."""
+    """Register the integration's actions and the capture download view."""
     async_setup_services(hass)
+    hass.http.register_view(KismetCaptureView(hass))
     return True
 
 
@@ -165,7 +166,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: KismetConfigEntry) -> bo
                 BAND_5: str(options.get(CONF_FOLLOWER_5, DEFAULT_FOLLOWER_5)),
             },
             reader=client,
-            media_dir=Path(hass.config.media_dirs.get("local") or hass.config.path("media")),
+            captures_dir=captures_root(hass),
         )
         await entry.runtime_data.control.async_start()
 

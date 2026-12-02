@@ -280,8 +280,11 @@ media folder:
   sensor as `ha_files`.
 - The copy only has traffic from the trigger onward. The minutes before it are only in
   the server snapshot (`pre.pcapng`).
-- HA's media browser doesn't list `.pcapng` files. Get them from the media folder on the
-  host (for a container install, the folder mounted at `/media`).
+- They show up in HA's media browser under **Media → Kismet captures**, one folder per
+  capture, newest first. Picking a file downloads it through
+  `/api/kismet/captures/<label>/<file>`, which needs a logged-in user (the media browser
+  signs the link) and is always sent as an attachment. HA's own "My media" folder
+  doesn't list them, because it only shows audio, video and images.
 
 ### Entities (only with an admin key)
 

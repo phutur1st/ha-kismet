@@ -46,7 +46,6 @@ _CHANNEL_NUMBER = re.compile(r"^(\d+)")
 _LABEL_JUNK = re.compile(r"[^A-Za-z0-9_-]+")
 
 # Copies of a capture's transmitter traffic in HA's media folder (readonly streams).
-MEDIA_SUBDIR = "kismet"
 MAX_STREAMS = 4
 MAX_STREAM_BYTES = 100 * 1024 * 1024
 MEDIA_RETENTION = 14 * 24 * 3600
@@ -113,14 +112,14 @@ class KismetControl:
         follow: bool,
         followers: dict[str, str],
         reader: KismetClient | None = None,
-        media_dir: Path | None = None,
+        captures_dir: Path | None = None,
     ) -> None:
         self.hass = hass
         self.entry = entry
         self.admin = admin
         # Readonly client and folder for copying captured traffic into HA.
         self.reader = reader
-        self.media_dir = media_dir
+        self.captures_dir = captures_dir
         self.hub = hub
         self.coordinator = coordinator
         self.follow = follow
@@ -355,9 +354,9 @@ class KismetControl:
 
     async def _copy_streams(self, label: str, macs: list[str], seconds: int) -> list[str]:
         """Record each transmitter's live pcap stream for ``seconds``. Best effort."""
-        if not macs or self.reader is None or self.media_dir is None:
+        if not macs or self.reader is None or self.captures_dir is None:
             return []
-        folder = self.media_dir / MEDIA_SUBDIR / label
+        folder = self.captures_dir / label
         await self.hass.async_add_executor_job(self._prepare_media, folder)
         results = await asyncio.gather(
             *(self._copy_one(folder, mac, seconds) for mac in macs),
