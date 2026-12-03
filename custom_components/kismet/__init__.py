@@ -70,7 +70,7 @@ PLATFORMS: list[Platform] = [
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 # Bumped with the card so browsers fetch the new file.
-CARD_VERSION = "0.4.1"
+CARD_VERSION = "0.5.0"
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:

@@ -9,7 +9,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import KismetConfigEntry
-from .const import EVENT_TYPE_OTHER, INCIDENT_PHASES
+from .const import EVENT_TYPE_OTHER, EXTRA_ALERT_HEADERS, INCIDENT_PHASES
 from .entity import server_device_info
 from .models import KismetAlert
 
@@ -49,7 +49,7 @@ class KismetAlertEvent(EventEntity):
     def __init__(self, entry: KismetConfigEntry) -> None:
         self._hub = entry.runtime_data.hub
         headers = entry.runtime_data.alert_headers or list(FALLBACK_HEADERS)
-        self._types = {h.lower() for h in headers}
+        self._types = {h.lower() for h in (*headers, *EXTRA_ALERT_HEADERS)}
         self._attr_event_types = sorted(self._types) + [EVENT_TYPE_OTHER]
         self._attr_unique_id = f"{entry.entry_id}:server:alert"
         self._attr_device_info = server_device_info(entry)

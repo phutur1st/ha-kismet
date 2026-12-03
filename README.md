@@ -13,8 +13,8 @@ second key with the `admin` role adds channel control and packet captures.
 - Optional **neighbor filter**: alert types like CHANCHANGE only count when they involve
   your own BSSIDs.
 - Optional **rough location**: which end of the place hears the transmitter best.
-- Self-clearing **Evil twin active**, **Deauth attack active**, **Channel change active**
-  and **Any alert active** binary sensors.
+- Self-clearing **Evil twin active**, **Deauth attack active**, **Channel change active**,
+  **Jamming active** and **Any alert active** binary sensors.
 - One device per remote sensor host, grouped automatically from the datasource data, with
   running, packets/min, channel and last-error entities for each datasource.
 - A server device with device count, alert rate, start time and eventbus connectivity.
@@ -78,6 +78,7 @@ Home Assistant asks you to re-authenticate. You can change the URL or key with
 | Evil twin active | `APSPOOF`, `DOT11CSASPOOF` |
 | Deauth attack active | `DEAUTHFLOOD`, `BCASTDISCON`, `DEAUTHCODEINVALID`, `DISCONCODEINVALID` |
 | Channel change active | `CHANCHANGE` |
+| Jamming active | `RFJAMMING`, raised by the HackRF jamming watch (`rf-jamwatch` in the Kismet stack); stays off without it |
 | Any alert active | Any alert at or above the minimum severity |
 
 **Per datasource** (on its sensor host's device): *running* (connectivity), *packets*

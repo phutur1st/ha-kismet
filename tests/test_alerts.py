@@ -102,6 +102,8 @@ async def test_alert_fires_bus_event_and_event_entity(
     assert state.attributes["severity"] == "high"
     assert "other" in state.attributes["event_types"]
     assert "noclientmfp" in state.attributes["event_types"]
+    # defined later by rf-jamwatch, so always listed
+    assert {"rfjamming", "rfinterference"} <= set(state.attributes["event_types"])
 
     # Unknown header → "other".
     await push(hass, kismet, alert_frame("NEWALERT", hash=1))
@@ -139,6 +141,7 @@ async def test_duplicates_and_junk_ignored(
         ("DEAUTHFLOOD", "deauth"),
         ("BCASTDISCON", "deauth"),
         ("CHANCHANGE", "channel_change"),
+        ("RFJAMMING", "jamming"),
     ],
 )
 async def test_active_sensor_self_clears(

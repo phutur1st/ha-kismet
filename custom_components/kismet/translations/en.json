@@ -126,6 +126,9 @@
       "active_channel_change": {
         "name": "Channel change active"
       },
+      "active_jamming": {
+        "name": "Jamming active"
+      },
       "active_any_alert": {
         "name": "Any alert active"
       },

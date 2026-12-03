@@ -90,7 +90,13 @@ ACTIVE_GROUPS: Final[dict[str, frozenset[str]]] = {
         {"DEAUTHFLOOD", "BCASTDISCON", "DEAUTHCODEINVALID", "DISCONCODEINVALID"}
     ),
     "channel_change": frozenset({"CHANCHANGE"}),
+    # Raised by the HackRF jamming watch (rf-jamwatch) through Kismet's alert API.
+    "jamming": frozenset({"RFJAMMING"}),
 }
+
+# Alert types defined at runtime by rf-jamwatch, so they may be missing from
+# /alerts/definitions.json when the integration starts.
+EXTRA_ALERT_HEADERS: Final = ("RFJAMMING", "RFINTERFERENCE")
 ACTIVE_ANY: Final = "any_alert"
 
 EVENT_TYPE_OTHER: Final = "other"
