@@ -1,3 +1,5 @@
+<img src="docs/logo.svg" alt="" width="96" align="right">
+
 # Kismet WIDS for Home Assistant
 
 A Home Assistant integration for a [Kismet](https://www.kismetwireless.net/) wireless
@@ -376,6 +378,14 @@ uv venv --python 3.14 && uv pip install -r requirements_test.txt
 The tests use fixture JSON with fake keys and documentation-range IPs. They never contact a
 real server. The design and the checked Kismet endpoint list are in
 [docs/design.md](docs/design.md).
+
+The logo source is [docs/logo.svg](docs/logo.svg). HA shows the PNGs in
+`custom_components/kismet/brand/` as the integration's icon. Re-render them after an edit:
+
+```bash
+rsvg-convert -w 256 -h 256 docs/logo.svg -o custom_components/kismet/brand/icon.png
+rsvg-convert -w 512 -h 512 docs/logo.svg -o custom_components/kismet/brand/icon@2x.png
+```
 
 ## Roadmap
 
