@@ -369,6 +369,53 @@ data:
   ha_files: [/media/kismet/9041b2e6075f-1796216141-20261202-135500/9041b2e6075f.pcapng]
 ```
 
+## FlexHD LED rings (optional)
+
+The WIDS FlexHD sensor image (hom3lab-infra `nodes/wids-sensors`, "FlexHD LED ring")
+serves the ring's colour at `http://<sensor>:8099/cgi-bin/led`. Each ring is added under
+the Kismet entry: **Settings → Devices & services → Kismet → Add LED ring**.
+
+**Adding a ring**
+
+- Enter a name, the sensor's address (port 8099) and its token. Read the token on the sensor
+  with `uci get wids_led.main.token`.
+- The form checks the token with one request.
+- The token is stored in HA only. It's never logged, never in attributes, and redacted
+  in diagnostics.
+
+**Entities per ring** (its own device)
+
+| Entity | What it does |
+| --- | --- |
+| Light | On/off, colour, brightness (brightness scales the colour before it's sent) |
+| Mode (select) | `off` / `manual` / `threat` |
+| Capture down (diagnostic) | On while the sensor's capture processes are down. The ring then blinks blue by itself |
+
+**Modes**
+
+- **`off`** keeps the ring dark.
+  - Turning the light off sets `off`, and threat mode never overrides it, even for a
+    critical incident.
+  - Turning the light on without a colour goes back to the previous mode.
+  - For a night schedule, switch the mode `off` at night and `threat` in the morning, or
+    use the light's off/on.
+- **`manual`** shows the light's colour. Setting a colour or brightness switches to it.
+- **`threat`** shows the worst open incident.
+  - By default only incidents that would notify your phone count: high or critical
+    anywhere, or medium on your network.
+  - Colours: dim green when calm, amber for medium, orange for high, blinking red for
+    critical.
+  - The colours, a separate threat brightness, and which incidents count are set per ring
+    under **Reconfigure**.
+
+**Syncing**
+
+- HA reads each ring every 30 s and sends its colour again if the sensor holds something
+  else. A rebooted sensor, which forgets its colour, is back within 30 s.
+- If the token is rejected, or the sensor has none, the light and sensor become
+  unavailable and a repair issue says how to fix it. The mode stays usable, so schedules
+  keep working.
+
 ## Development
 
 ```bash

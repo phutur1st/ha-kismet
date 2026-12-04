@@ -15,6 +15,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import KismetConfigEntry
 from .const import ACTIVE_ANY, ACTIVE_GROUPS
 from .entity import (
+    KismetLedEntity,
     KismetServerEntity,
     KismetSourceEntity,
     new_source_uuids,
@@ -50,6 +51,9 @@ async def async_setup_entry(
 
     _add_sources()
     entry.async_on_unload(entry.runtime_data.coordinator.async_add_listener(_add_sources))
+
+    for subentry_id, ring in entry.runtime_data.leds.items():
+        async_add_entities([KismetLedCaptureSensor(entry, ring)], config_subentry_id=subentry_id)
 
 
 class KismetSourceRunningSensor(KismetSourceEntity, BinarySensorEntity):
@@ -177,3 +181,23 @@ class KismetChannelLockSensor(KismetSourceEntity, BinarySensorEntity):
     def extra_state_attributes(self) -> dict[str, Any] | None:
         lock = self._control.locks.get(self._uuid)
         return lock.as_dict() if lock else None
+
+
+class KismetLedCaptureSensor(KismetLedEntity, BinarySensorEntity):
+    """Problem: the sensor's own capture processes are down (its ring blinks blue).
+
+    Complements the "... running" sensors, which show what Kismet receives.
+    """
+
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, entry: KismetConfigEntry, ring) -> None:
+        super().__init__(entry, ring, "led_capture")
+
+    @property
+    def is_on(self) -> bool | None:
+        state = self.coordinator.data
+        if state is None or state.capture not in ("ok", "down"):
+            return None
+        return state.capture == "down"

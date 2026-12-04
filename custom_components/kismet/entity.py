@@ -13,6 +13,7 @@ from .models import Datasource
 
 if TYPE_CHECKING:
     from . import KismetConfigEntry
+    from .led import LedRing
 
 
 def server_device_info(entry: KismetConfigEntry) -> DeviceInfo:
@@ -99,3 +100,28 @@ def new_source_uuids(entry: KismetConfigEntry, known: set[str]) -> list[str]:
     new = [u for u in data.sources if u not in known]
     known.update(new)
     return new
+
+
+class KismetLedEntity(CoordinatorEntity["LedRing"]):
+    """Entity of one FlexHD LED ring (a config subentry)."""
+
+    _attr_has_entity_name = True
+
+    def __init__(self, entry: KismetConfigEntry, ring: LedRing, key: str | None) -> None:
+        super().__init__(ring)
+        self._entry = entry
+        self.ring = ring
+        self._attr_unique_id = f"{entry.entry_id}:led:{ring.subentry_id}:{key or 'light'}"
+        if key:
+            self._attr_translation_key = key
+        info = DeviceInfo(
+            identifiers={(DOMAIN, f"{entry.entry_id}:led:{ring.subentry_id}")},
+            name=ring.title,
+            manufacturer="Ubiquiti",
+            model="FlexHD LED ring",
+            configuration_url=None,
+        )
+        if entry.runtime_data.server_device_id:
+            info["via_device_id"] = entry.runtime_data.server_device_id
+        self._attr_device_info = info
+

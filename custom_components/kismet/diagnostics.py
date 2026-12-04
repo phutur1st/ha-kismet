@@ -10,8 +10,9 @@ from homeassistant.core import HomeAssistant
 
 from . import KismetConfigEntry
 from .const import CONF_ADMIN_KEY
+from .led import CONF_LED_TOKEN
 
-TO_REDACT = {CONF_API_KEY, CONF_ADMIN_KEY}
+TO_REDACT = {CONF_API_KEY, CONF_ADMIN_KEY, CONF_LED_TOKEN}
 
 STATUS_KEYS = (
     "kismet.system.version",
@@ -78,6 +79,14 @@ async def async_get_config_entry_diagnostics(
             "last": hub.last_alert.as_event_data() if hub.last_alert else None,
             "active": {name: hub.is_active(name) for name in hub.groups},
             "known_headers": runtime.alert_headers,
+        },
+        "led_rings": {
+            sub_id: {
+                "data": async_redact_data(dict(entry.subentries[sub_id].data), TO_REDACT),
+                **ring.diagnostics(),
+            }
+            for sub_id, ring in runtime.leds.items()
+            if sub_id in entry.subentries
         },
         "control": (
             {

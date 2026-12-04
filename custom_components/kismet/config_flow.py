@@ -10,9 +10,17 @@ from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
+    ConfigSubentryFlow,
     OptionsFlow,
+    SubentryFlowResult,
 )
-from homeassistant.const import CONF_API_KEY, CONF_SCAN_INTERVAL, CONF_URL, CONF_VERIFY_SSL
+from homeassistant.const import (
+    CONF_API_KEY,
+    CONF_NAME,
+    CONF_SCAN_INTERVAL,
+    CONF_URL,
+    CONF_VERIFY_SSL,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import selector
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
@@ -54,6 +62,27 @@ from .const import (
     MAX_SCAN_INTERVAL,
     MIN_SCAN_INTERVAL,
     SEVERITY_LEVELS,
+)
+from .led import (
+    CONF_LED_HOST,
+    CONF_LED_PORT,
+    CONF_LED_TOKEN,
+    CONF_THREAT_BRIGHTNESS,
+    CONF_THREAT_SCOPE,
+    DEFAULT_LED_PORT,
+    DEFAULT_THREAT_BRIGHTNESS,
+    DEFAULT_THREAT_COLOURS,
+    LEVELS,
+    SCOPE_PUSH,
+    SCOPES,
+    SUBENTRY_LED,
+    LedAuthError,
+    LedConnectionError,
+    LedError,
+    LedNoTokenError,
+    async_validate_led,
+    blink_key,
+    colour_key,
 )
 from .location import parse_zones
 from .models import normalize_mac
@@ -151,6 +180,14 @@ class KismetConfigFlow(ConfigFlow, domain=DOMAIN):
     def async_get_options_flow(config_entry: ConfigEntry) -> KismetOptionsFlow:
         """Options flow."""
         return KismetOptionsFlow()
+
+    @classmethod
+    @callback
+    def async_get_supported_subentry_types(
+        cls, config_entry: ConfigEntry
+    ) -> dict[str, type[ConfigSubentryFlow]]:
+        """FlexHD LED rings are added under the Kismet entry."""
+        return {SUBENTRY_LED: LedRingSubentryFlow}
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -465,4 +502,155 @@ class KismetOptionsFlow(OptionsFlow):
                 "hosts": ", ".join(hosts) or "none yet",
                 "admin": "set" if has_admin else "not set",
             },
+        )
+
+
+async def _try_led(hass: HomeAssistant, host: str, port: int, token: str) -> str | None:
+    """One GET against the LED endpoint; returns an error key or None."""
+    try:
+        await async_validate_led(hass, host, port, token)
+    except LedAuthError:
+        return "led_token_rejected"
+    except LedNoTokenError:
+        return "led_no_token"
+    except LedConnectionError:
+        return "cannot_connect"
+    except LedError:
+        return "led_bad_reply"
+    return None
+
+
+def _led_host(value: str) -> str:
+    host = (value or "").strip().removeprefix("http://").split("/", 1)[0]
+    if not host or ":" in host or " " in host:
+        raise ValueError(value)
+    return host
+
+
+class LedRingSubentryFlow(ConfigSubentryFlow):
+    """Add or change a FlexHD LED ring (host, port, token, threat colours)."""
+
+    def _host_taken(self, host: str, *, except_id: str | None = None) -> bool:
+        entry = self._get_entry()
+        return any(
+            sub.subentry_type == SUBENTRY_LED
+            and sub.subentry_id != except_id
+            and sub.data.get(CONF_LED_HOST) == host
+            for sub in entry.subentries.values()
+        )
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Name, address and the sensor's token (``uci get wids_led.main.token``)."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            try:
+                host = _led_host(user_input[CONF_LED_HOST])
+            except ValueError:
+                errors[CONF_LED_HOST] = "invalid_host"
+            else:
+                port = int(user_input.get(CONF_LED_PORT, DEFAULT_LED_PORT))
+                if self._host_taken(host):
+                    return self.async_abort(reason="already_configured")
+                error = await _try_led(self.hass, host, port, user_input[CONF_LED_TOKEN])
+                if error:
+                    errors["base"] = error
+                else:
+                    return self.async_create_entry(
+                        title=user_input[CONF_NAME],
+                        data={
+                            CONF_LED_HOST: host,
+                            CONF_LED_PORT: port,
+                            CONF_LED_TOKEN: user_input[CONF_LED_TOKEN],
+                        },
+                        unique_id=host,
+                    )
+        values = user_input or {}
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_NAME, default=values.get(CONF_NAME, "")): str,
+                vol.Required(CONF_LED_HOST, default=values.get(CONF_LED_HOST, "")): str,
+                vol.Required(
+                    CONF_LED_PORT, default=values.get(CONF_LED_PORT, DEFAULT_LED_PORT)
+                ): vol.All(vol.Coerce(int), vol.Range(min=1, max=65535)),
+                vol.Required(CONF_LED_TOKEN): PASSWORD,
+            }
+        )
+        return self.async_show_form(step_id="user", data_schema=schema, errors=errors)
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Change the address or token (blank keeps it), and the threat colours."""
+        subentry = self._get_reconfigure_subentry()
+        data = dict(subentry.data)
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            try:
+                host = _led_host(user_input[CONF_LED_HOST])
+            except ValueError:
+                errors[CONF_LED_HOST] = "invalid_host"
+            else:
+                port = int(user_input[CONF_LED_PORT])
+                token = user_input.get(CONF_LED_TOKEN) or data[CONF_LED_TOKEN]
+                if self._host_taken(host, except_id=subentry.subentry_id):
+                    return self.async_abort(reason="already_configured")
+                error = await _try_led(self.hass, host, port, token)
+                if error:
+                    errors["base"] = error
+                else:
+                    new = {
+                        **data,
+                        CONF_LED_HOST: host,
+                        CONF_LED_PORT: port,
+                        CONF_LED_TOKEN: token,
+                        CONF_THREAT_SCOPE: user_input[CONF_THREAT_SCOPE],
+                        CONF_THREAT_BRIGHTNESS: int(user_input[CONF_THREAT_BRIGHTNESS]),
+                    }
+                    for level in LEVELS:
+                        new[colour_key(level)] = [int(v) for v in user_input[colour_key(level)]]
+                        new[blink_key(level)] = bool(user_input[blink_key(level)])
+                    # The entry's update listener reloads it.
+                    return self.async_update_and_abort(
+                        self._get_entry(),
+                        subentry,
+                        title=user_input[CONF_NAME],
+                        data=new,
+                        unique_id=host,
+                    )
+        fields: dict[Any, Any] = {
+            vol.Required(CONF_NAME, default=subentry.title): str,
+            vol.Required(CONF_LED_HOST, default=data[CONF_LED_HOST]): str,
+            vol.Required(
+                CONF_LED_PORT, default=data.get(CONF_LED_PORT, DEFAULT_LED_PORT)
+            ): vol.All(vol.Coerce(int), vol.Range(min=1, max=65535)),
+            vol.Optional(CONF_LED_TOKEN): PASSWORD,
+            vol.Required(
+                CONF_THREAT_SCOPE, default=data.get(CONF_THREAT_SCOPE, SCOPE_PUSH)
+            ): selector.SelectSelector(
+                selector.SelectSelectorConfig(
+                    options=SCOPES,
+                    translation_key="threat_scope",
+                    mode=selector.SelectSelectorMode.DROPDOWN,
+                )
+            ),
+            vol.Required(
+                CONF_THREAT_BRIGHTNESS,
+                default=data.get(CONF_THREAT_BRIGHTNESS, DEFAULT_THREAT_BRIGHTNESS),
+            ): selector.NumberSelector(
+                selector.NumberSelectorConfig(
+                    min=1, max=100, step=1, unit_of_measurement="%",
+                    mode=selector.NumberSelectorMode.SLIDER,
+                )
+            ),
+        }
+        for level in LEVELS:
+            rgb, blink = DEFAULT_THREAT_COLOURS[level]
+            fields[vol.Required(colour_key(level), default=list(data.get(colour_key(level), rgb)))] = (
+                selector.ColorRGBSelector()
+            )
+            fields[vol.Required(blink_key(level), default=data.get(blink_key(level), blink))] = bool
+        return self.async_show_form(
+            step_id="reconfigure", data_schema=vol.Schema(fields), errors=errors
         )

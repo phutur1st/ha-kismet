@@ -107,6 +107,13 @@
         "lost": "Lost",
         "both": "Found and lost"
       }
+    },
+    "threat_scope": {
+      "options": {
+        "push": "Same as phone notifications (high anywhere, medium on my network)",
+        "all": "All open incidents",
+        "own": "Only incidents involving my network"
+      }
     }
   },
   "entity": {
@@ -134,6 +141,9 @@
       },
       "channel_locked": {
         "name": "{source} channel locked"
+      },
+      "led_capture": {
+        "name": "Capture down"
       }
     },
     "sensor": {
@@ -196,12 +206,30 @@
       "resume_hop": {
         "name": "{source} resume hopping"
       }
+    },
+    "select": {
+      "led_mode": {
+        "name": "Mode",
+        "state": {
+          "off": "Off",
+          "manual": "Manual",
+          "threat": "Threat level"
+        }
+      }
     }
   },
   "issues": {
     "source_down": {
       "title": "Kismet datasource {name} is down",
       "description": "The expected Kismet datasource **{name}** is down: {reason}.\n\nCheck the sensor host and its capture tool. This issue clears by itself when the datasource is running again. To stop watching this datasource, remove it from the integration options."
+    },
+    "led_token_rejected": {
+      "title": "LED ring {name}: token rejected",
+      "description": "The FlexHD at {host} rejected the LED token. Read it on the sensor with `uci get wids_led.main.token` and update it under the Kismet integration: LED ring {name} → Reconfigure."
+    },
+    "led_no_token": {
+      "title": "LED ring {name}: no token on the sensor",
+      "description": "The FlexHD at {host} has no LED token set, so it refuses every request. Set one on the sensor (see 'FlexHD LED ring' in the WIDS sensor README), then enter it under LED ring {name} → Reconfigure."
     }
   },
   "services": {
@@ -313,6 +341,57 @@
           "name": "Kismet server",
           "description": "Only needed with more than one Kismet server."
         }
+      }
+    }
+  },
+  "config_subentries": {
+    "led_ring": {
+      "initiate_flow": {
+        "user": "Add LED ring"
+      },
+      "entry_type": "LED ring",
+      "step": {
+        "user": {
+          "title": "Add a FlexHD LED ring",
+          "description": "Read the token on the sensor with `uci get wids_led.main.token`. It is stored in Home Assistant only and never logged.",
+          "data": {
+            "name": "Name",
+            "host": "Host",
+            "port": "Port",
+            "token": "Token"
+          }
+        },
+        "reconfigure": {
+          "title": "LED ring",
+          "description": "Threat mode shows the worst open incident in these colours. Turning the ring off always wins.",
+          "data": {
+            "name": "Name",
+            "host": "Host",
+            "port": "Port",
+            "token": "Token (leave blank to keep it)",
+            "threat_scope": "Which incidents count",
+            "threat_brightness": "Threat brightness",
+            "colour_none": "No incident: colour",
+            "blink_none": "No incident: blink",
+            "colour_medium": "Low / medium: colour",
+            "blink_medium": "Low / medium: blink",
+            "colour_high": "High: colour",
+            "blink_high": "High: blink",
+            "colour_critical": "Critical: colour",
+            "blink_critical": "Critical: blink"
+          }
+        }
+      },
+      "error": {
+        "cannot_connect": "Can't reach the sensor's LED endpoint.",
+        "led_token_rejected": "The sensor rejected the token.",
+        "led_no_token": "The sensor has no LED token set.",
+        "led_bad_reply": "The sensor's reply wasn't the LED endpoint's.",
+        "invalid_host": "Enter just the host name or IP address."
+      },
+      "abort": {
+        "already_configured": "This sensor's LED ring is already added.",
+        "reconfigure_successful": "LED ring updated."
       }
     }
   }

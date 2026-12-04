@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import logging
 from pathlib import Path
 
@@ -56,6 +56,7 @@ from .control import BAND_5, BAND_24, KismetControl
 from .coordinator import KismetCoordinator, clear_source_issues
 from .entity import server_device_info
 from .eventstream import KismetEventStream
+from .led import SUBENTRY_LED, LedRing
 from .location import parse_zones
 from .services import async_setup_services
 
@@ -65,12 +66,14 @@ PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
     Platform.BUTTON,
     Platform.EVENT,
+    Platform.LIGHT,
+    Platform.SELECT,
     Platform.SENSOR,
 ]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 # Bumped with the card so browsers fetch the new file.
-CARD_VERSION = "0.5.0"
+CARD_VERSION = "0.6.0"
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -99,6 +102,8 @@ class KismetRuntimeData:
     server_device_id: str | None = None
     # Only with an admin key (channel control, captures, MAC watch).
     control: KismetControl | None = None
+    # FlexHD LED rings, by subentry id.
+    leds: dict[str, LedRing] = field(default_factory=dict)
 
 
 type KismetConfigEntry = ConfigEntry[KismetRuntimeData]
@@ -194,6 +199,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: KismetConfigEntry) -> bo
         )
         await entry.runtime_data.control.async_start()
 
+    for subentry in entry.subentries.values():
+        if subentry.subentry_type == SUBENTRY_LED:
+            ring = LedRing(hass, entry.entry_id, subentry, hub)
+            await ring.async_start()
+            entry.runtime_data.leds[subentry.subentry_id] = ring
+
     # Register the server first so host devices can point at it with via_device_id.
     server = dr.async_get(hass).async_get_or_create(
         config_entry_id=entry.entry_id, **server_device_info(entry)
@@ -218,5 +229,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: KismetConfigEntry) -> b
         await entry.runtime_data.stream.async_stop()
         if entry.runtime_data.control is not None:
             await entry.runtime_data.control.async_stop()
+        for ring in entry.runtime_data.leds.values():
+            ring.async_stop()
         entry.runtime_data.hub.async_shutdown()
     return unloaded
