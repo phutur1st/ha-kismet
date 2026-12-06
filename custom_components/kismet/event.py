@@ -1,4 +1,4 @@
-"""Event entity carrying every Kismet alert."""
+"""Event entities: every Kismet alert, incidents, and jamming detector state changes."""
 
 from __future__ import annotations
 
@@ -10,7 +10,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import KismetConfigEntry
 from .const import EVENT_TYPE_OTHER, EXTRA_ALERT_HEADERS, INCIDENT_PHASES
-from .entity import server_device_info
+from .entity import KismetDetectorEntity, server_device_info
+from .jamdetector import BANDS, EVENT_TYPES
 from .models import KismetAlert
 
 PARALLEL_UPDATES = 0
@@ -32,6 +33,11 @@ async def async_setup_entry(
 ) -> None:
     """Set up the alert event entity."""
     async_add_entities([KismetAlertEvent(entry), KismetIncidentEvent(entry)])
+    for subentry_id, detector in entry.runtime_data.detectors.items():
+        async_add_entities(
+            [KismetDetectorEvent(entry, detector, band) for band in BANDS],
+            config_subentry_id=subentry_id,
+        )
 
 
 class KismetAlertEvent(EventEntity):
@@ -95,3 +101,32 @@ class KismetIncidentEvent(EventEntity):
         if self._hub.context is not None:
             self.async_set_context(self._hub.context)
         self.async_write_ha_state()
+
+
+class KismetDetectorEvent(KismetDetectorEntity, EventEntity):
+    """Fires when a band changes state (event_type: the new state).
+
+    The board's state changes since the last poll (every 10 s), each in order.
+    """
+
+    _attr_event_types = EVENT_TYPES
+
+    def __init__(self, entry: KismetConfigEntry, detector, band: str) -> None:
+        super().__init__(entry, detector, "detector_event", band)
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        for ev in self.detector.new_events:
+            if ev.get("band") != self.band or ev.get("to") not in EVENT_TYPES:
+                continue
+            self._trigger_event(
+                ev["to"],
+                {
+                    "from": ev.get("from"),
+                    "kind": ev.get("kind"),
+                    "floor_db": ev.get("floor_db"),
+                    "at": ev.get("at"),
+                },
+            )
+            self.async_write_ha_state()  # one state per change, so none is lost
+        super()._handle_coordinator_update()

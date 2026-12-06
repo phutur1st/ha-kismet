@@ -88,6 +88,14 @@ async def async_get_config_entry_diagnostics(
             for sub_id, ring in runtime.leds.items()
             if sub_id in entry.subentries
         },
+        "jamming_detectors": {
+            sub_id: {
+                "data": async_redact_data(dict(entry.subentries[sub_id].data), TO_REDACT),
+                **detector.diagnostics(),
+            }
+            for sub_id, detector in runtime.detectors.items()
+            if sub_id in entry.subentries
+        },
         "control": (
             {
                 "locks": {u: lock.as_dict() for u, lock in runtime.control.locks.items()},

@@ -56,6 +56,7 @@ from .control import BAND_5, BAND_24, KismetControl
 from .coordinator import KismetCoordinator, clear_source_issues
 from .entity import server_device_info
 from .eventstream import KismetEventStream
+from .jamdetector import SUBENTRY_DETECTOR, JamDetector
 from .led import SUBENTRY_LED, LedRing
 from .location import parse_zones
 from .services import async_setup_services
@@ -67,8 +68,10 @@ PLATFORMS: list[Platform] = [
     Platform.BUTTON,
     Platform.EVENT,
     Platform.LIGHT,
+    Platform.NUMBER,
     Platform.SELECT,
     Platform.SENSOR,
+    Platform.SWITCH,
 ]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -104,6 +107,8 @@ class KismetRuntimeData:
     control: KismetControl | None = None
     # FlexHD LED rings, by subentry id.
     leds: dict[str, LedRing] = field(default_factory=dict)
+    # ESP32-C5 jamming detectors (through rf-jamwatch), by subentry id.
+    detectors: dict[str, JamDetector] = field(default_factory=dict)
 
 
 type KismetConfigEntry = ConfigEntry[KismetRuntimeData]
@@ -204,6 +209,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: KismetConfigEntry) -> bo
             ring = LedRing(hass, entry.entry_id, subentry, hub)
             await ring.async_start()
             entry.runtime_data.leds[subentry.subentry_id] = ring
+        elif subentry.subentry_type == SUBENTRY_DETECTOR:
+            detector = JamDetector(hass, entry.entry_id, subentry)
+            # Never blocks the Kismet entry: an unreachable detector is just unavailable.
+            await detector.async_refresh()
+            entry.runtime_data.detectors[subentry.subentry_id] = detector
 
     # Register the server first so host devices can point at it with via_device_id.
     server = dr.async_get(hass).async_get_or_create(

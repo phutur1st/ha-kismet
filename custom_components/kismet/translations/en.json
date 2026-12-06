@@ -144,6 +144,12 @@
       },
       "led_capture": {
         "name": "Capture down"
+      },
+      "detector_alarm": {
+        "name": "{band} alarm"
+      },
+      "detector_connected": {
+        "name": "Connected"
       }
     },
     "sensor": {
@@ -173,6 +179,44 @@
       },
       "last_capture": {
         "name": "Last capture"
+      },
+      "detector_state": {
+        "name": "{band} state",
+        "state": {
+          "learning": "Learning",
+          "normal": "Normal",
+          "suspect": "Suspect",
+          "alarm": "Alarm",
+          "off": "Not scanned"
+        }
+      },
+      "detector_kind": {
+        "name": "{band} kind",
+        "state": {
+          "none": "None",
+          "wideband": "Wideband",
+          "swept": "Swept",
+          "narrowband": "Narrowband",
+          "pulsed": "Pulsed"
+        }
+      },
+      "detector_floor": {
+        "name": "{band} floor rise"
+      },
+      "detector_occupancy": {
+        "name": "{band} occupancy"
+      },
+      "detector_alarms": {
+        "name": "{band} alarms since boot"
+      },
+      "detector_clipping": {
+        "name": "{band} clipping"
+      },
+      "detector_learning": {
+        "name": "{band} learning"
+      },
+      "detector_uptime": {
+        "name": "Uptime"
       }
     },
     "event": {
@@ -197,6 +241,19 @@
             }
           }
         }
+      },
+      "detector_event": {
+        "name": "{band} state change",
+        "state_attributes": {
+          "event_type": {
+            "state": {
+              "learning": "Learning",
+              "normal": "Normal",
+              "suspect": "Suspect",
+              "alarm": "Alarm"
+            }
+          }
+        }
       }
     },
     "button": {
@@ -205,6 +262,9 @@
       },
       "resume_hop": {
         "name": "{source} resume hopping"
+      },
+      "detector_relearn": {
+        "name": "Relearn baseline"
       }
     },
     "select": {
@@ -215,6 +275,19 @@
           "manual": "Manual",
           "threat": "Threat level"
         }
+      },
+      "detector_scan": {
+        "name": "Bands scanned",
+        "state": {
+          "both": "2.4 and 5 GHz",
+          "band_24": "2.4 GHz only",
+          "band_5": "5 GHz only"
+        }
+      }
+    },
+    "switch": {
+      "detector_beep": {
+        "name": "Alarm beep"
       }
     }
   },
@@ -230,6 +303,14 @@
     "led_no_token": {
       "title": "LED ring {name}: no token on the sensor",
       "description": "The FlexHD at {host} has no LED token set, so it refuses every request. Set one on the sensor (see 'FlexHD LED ring' in the WIDS sensor README), then enter it under LED ring {name} → Reconfigure."
+    },
+    "detector_token_rejected": {
+      "title": "Jamming detector {name}: token rejected",
+      "description": "rf-jamwatch at {host} rejected the API token. Read `API_TOKEN` (Compose: `JAMWATCH_API_TOKEN`) where jamwatch runs and update it under the Kismet integration: jamming detector {name} → Reconfigure."
+    },
+    "detector_no_token": {
+      "title": "Jamming detector {name}: no token on jamwatch",
+      "description": "rf-jamwatch at {host} has no API token set, so its detector API refuses every request. Set `API_TOKEN` (Compose: `JAMWATCH_API_TOKEN`) there and restart it, then enter the token under jamming detector {name} → Reconfigure."
     }
   },
   "services": {
@@ -392,6 +473,44 @@
       "abort": {
         "already_configured": "This sensor's LED ring is already added.",
         "reconfigure_successful": "LED ring updated."
+      }
+    },
+    "jam_detector": {
+      "initiate_flow": {
+        "user": "Add jamming detector"
+      },
+      "entry_type": "Jamming detector",
+      "step": {
+        "user": {
+          "title": "Add an ESP32-C5 jamming detector",
+          "description": "The board plugs into the Kismet server and rf-jamwatch reads it (SOURCE=esp32c5). Enter the host and port where jamwatch's API is published (Compose default 2502) and its `API_TOKEN`. The token is stored in Home Assistant only and never logged.",
+          "data": {
+            "name": "Name",
+            "host": "Host",
+            "port": "Port",
+            "token": "Token"
+          }
+        },
+        "reconfigure": {
+          "title": "Jamming detector",
+          "data": {
+            "name": "Name",
+            "host": "Host",
+            "port": "Port",
+            "token": "Token (leave blank to keep it)"
+          }
+        }
+      },
+      "error": {
+        "cannot_connect": "Can't reach rf-jamwatch's API.",
+        "detector_token_rejected": "rf-jamwatch rejected the token.",
+        "detector_no_token": "rf-jamwatch has no API_TOKEN set.",
+        "detector_bad_reply": "That isn't rf-jamwatch's detector API, or its SOURCE isn't esp32c5.",
+        "invalid_host": "Enter just the host name or IP address.",
+        "already_configured": "This detector is already added."
+      },
+      "abort": {
+        "reconfigure_successful": "Jamming detector updated."
       }
     }
   }

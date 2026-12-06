@@ -15,12 +15,14 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import KismetConfigEntry
 from .const import ACTIVE_ANY, ACTIVE_GROUPS
 from .entity import (
+    KismetDetectorEntity,
     KismetLedEntity,
     KismetServerEntity,
     KismetSourceEntity,
     new_source_uuids,
     server_device_info,
 )
+from .jamdetector import BANDS
 
 PARALLEL_UPDATES = 0
 
@@ -54,6 +56,15 @@ async def async_setup_entry(
 
     for subentry_id, ring in entry.runtime_data.leds.items():
         async_add_entities([KismetLedCaptureSensor(entry, ring)], config_subentry_id=subentry_id)
+
+    for subentry_id, detector in entry.runtime_data.detectors.items():
+        async_add_entities(
+            [
+                KismetDetectorConnectedSensor(entry, detector),
+                *(KismetDetectorAlarmSensor(entry, detector, band) for band in BANDS),
+            ],
+            config_subentry_id=subentry_id,
+        )
 
 
 class KismetSourceRunningSensor(KismetSourceEntity, BinarySensorEntity):
@@ -201,3 +212,49 @@ class KismetLedCaptureSensor(KismetLedEntity, BinarySensorEntity):
         if state is None or state.capture not in ("ok", "down"):
             return None
         return state.capture == "down"
+
+
+class KismetDetectorAlarmSensor(KismetDetectorEntity, BinarySensorEntity):
+    """The board's own verdict: this band is in ALARM (and being scanned).
+
+    Kismet's RFJAMMING alert (the "Jamming active" sensor) waits until an ALARM has
+    held for jamwatch's ESP_ALARM_HOLD_SECONDS; this one follows the board at once.
+    """
+
+    _attr_device_class = BinarySensorDeviceClass.PROBLEM
+
+    def __init__(self, entry: KismetConfigEntry, detector, band: str) -> None:
+        super().__init__(entry, detector, "detector_alarm", band)
+
+    @property
+    def is_on(self) -> bool | None:
+        state = self.coordinator.data
+        if state is None or not state.connected or not self.band_data:
+            return None
+        return bool(self.band_data.get("alarm"))
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        rec = self.band_data
+        if not rec:
+            return None
+        return {
+            "kind": rec.get("kind"),
+            "raised_for_s": rec.get("raised_for_s"),
+            "last_alarm_kind": rec.get("last_alarm_kind"),
+        }
+
+
+class KismetDetectorConnectedSensor(KismetDetectorEntity, BinarySensorEntity):
+    """jamwatch is talking to the board over USB."""
+
+    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, entry: KismetConfigEntry, detector) -> None:
+        super().__init__(entry, detector, "detector_connected")
+
+    @property
+    def is_on(self) -> bool | None:
+        state = self.coordinator.data
+        return state.connected if state else None
