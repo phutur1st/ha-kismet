@@ -13,6 +13,7 @@ from .models import Datasource
 
 if TYPE_CHECKING:
     from . import KismetConfigEntry
+    from .jamdetector import JamDetector
     from .led import LedRing
 
 
@@ -125,3 +126,45 @@ class KismetLedEntity(CoordinatorEntity["LedRing"]):
             info["via_device_id"] = entry.runtime_data.server_device_id
         self._attr_device_info = info
 
+
+
+class KismetDetectorEntity(CoordinatorEntity["JamDetector"]):
+    """Entity of one ESP32-C5 jamming detector (a config subentry)."""
+
+    _attr_has_entity_name = True
+
+    def __init__(
+        self,
+        entry: KismetConfigEntry,
+        detector: JamDetector,
+        key: str,
+        band: str | None = None,
+    ) -> None:
+        from .jamdetector import BAND_KEYS, BANDS
+
+        super().__init__(detector)
+        self._entry = entry
+        self.detector = detector
+        self.band = band
+        suffix = f"{key}_{BAND_KEYS[band]}" if band else key
+        self._attr_unique_id = f"{entry.entry_id}:jam:{detector.subentry_id}:{suffix}"
+        self._attr_translation_key = key
+        if band:
+            self._attr_translation_placeholders = {"band": BANDS[band]}
+        state = detector.data
+        info = DeviceInfo(
+            identifiers={detector.device_identifier},
+            name=detector.title,
+            manufacturer="ESP-WiFi-Jam-Detector",
+            model=(state.model if state else None) or "ESP32-C5 jamming detector",
+            sw_version=(state.device.get("fw") if state else None),
+            serial_number=(state.device.get("id") if state else None),
+        )
+        if entry.runtime_data.server_device_id:
+            info["via_device_id"] = entry.runtime_data.server_device_id
+        self._attr_device_info = info
+
+    @property
+    def band_data(self) -> dict:
+        state = self.coordinator.data
+        return state.band(self.band) if state and self.band else {}

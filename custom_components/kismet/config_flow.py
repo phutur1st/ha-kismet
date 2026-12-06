@@ -63,6 +63,18 @@ from .const import (
     MIN_SCAN_INTERVAL,
     SEVERITY_LEVELS,
 )
+from .jamdetector import (
+    CONF_DETECTOR_HOST,
+    CONF_DETECTOR_PORT,
+    CONF_DETECTOR_TOKEN,
+    DEFAULT_DETECTOR_PORT,
+    SUBENTRY_DETECTOR,
+    DetectorAuthError,
+    DetectorConnectionError,
+    DetectorError,
+    DetectorNoTokenError,
+    async_validate_detector,
+)
 from .led import (
     CONF_LED_HOST,
     CONF_LED_PORT,
@@ -186,8 +198,8 @@ class KismetConfigFlow(ConfigFlow, domain=DOMAIN):
     def async_get_supported_subentry_types(
         cls, config_entry: ConfigEntry
     ) -> dict[str, type[ConfigSubentryFlow]]:
-        """FlexHD LED rings are added under the Kismet entry."""
-        return {SUBENTRY_LED: LedRingSubentryFlow}
+        """FlexHD LED rings and ESP32-C5 jamming detectors are added under the entry."""
+        return {SUBENTRY_LED: LedRingSubentryFlow, SUBENTRY_DETECTOR: JamDetectorSubentryFlow}
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -653,4 +665,122 @@ class LedRingSubentryFlow(ConfigSubentryFlow):
             fields[vol.Required(blink_key(level), default=data.get(blink_key(level), blink))] = bool
         return self.async_show_form(
             step_id="reconfigure", data_schema=vol.Schema(fields), errors=errors
+        )
+
+
+async def _try_detector(hass: HomeAssistant, host: str, port: int, token: str) -> str | None:
+    """One GET against jamwatch's detector API; returns an error key or None."""
+    try:
+        await async_validate_detector(hass, host, port, token)
+    except DetectorAuthError:
+        return "detector_token_rejected"
+    except DetectorNoTokenError:
+        return "detector_no_token"
+    except DetectorConnectionError:
+        return "cannot_connect"
+    except DetectorError:
+        return "detector_bad_reply"
+    return None
+
+
+def _detector_schema(values: Mapping[str, Any], *, reconfigure: bool) -> vol.Schema:
+    return vol.Schema(
+        {
+            vol.Required(CONF_NAME, default=values.get(CONF_NAME, "")): str,
+            vol.Required(CONF_DETECTOR_HOST, default=values.get(CONF_DETECTOR_HOST, "")): str,
+            vol.Required(
+                CONF_DETECTOR_PORT,
+                default=values.get(CONF_DETECTOR_PORT, DEFAULT_DETECTOR_PORT),
+            ): vol.All(vol.Coerce(int), vol.Range(min=1, max=65535)),
+            (vol.Optional if reconfigure else vol.Required)(CONF_DETECTOR_TOKEN): PASSWORD,
+        }
+    )
+
+
+class JamDetectorSubentryFlow(ConfigSubentryFlow):
+    """Add or change an ESP32-C5 jamming detector, reached through rf-jamwatch."""
+
+    def _taken(self, unique_id: str, *, except_id: str | None = None) -> bool:
+        return any(
+            sub.subentry_type == SUBENTRY_DETECTOR
+            and sub.subentry_id != except_id
+            and sub.unique_id == unique_id
+            for sub in self._get_entry().subentries.values()
+        )
+
+    async def _check(
+        self, user_input: dict[str, Any], token: str, errors: dict[str, str], except_id=None
+    ) -> tuple[str, int] | None:
+        """(host, port) if the API answers with this token; fills errors otherwise."""
+        try:
+            host = _led_host(user_input[CONF_DETECTOR_HOST])
+        except ValueError:
+            errors[CONF_DETECTOR_HOST] = "invalid_host"
+            return None
+        port = int(user_input[CONF_DETECTOR_PORT])
+        if self._taken(f"{host}:{port}", except_id=except_id):
+            errors["base"] = "already_configured"
+            return None
+        error = await _try_detector(self.hass, host, port, token)
+        if error:
+            errors["base"] = error
+            return None
+        return host, port
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Name, the jamwatch host and port, and its API_TOKEN."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            token = user_input[CONF_DETECTOR_TOKEN]
+            found = await self._check(user_input, token, errors)
+            if found:
+                host, port = found
+                return self.async_create_entry(
+                    title=user_input[CONF_NAME],
+                    data={
+                        CONF_DETECTOR_HOST: host,
+                        CONF_DETECTOR_PORT: port,
+                        CONF_DETECTOR_TOKEN: token,
+                    },
+                    unique_id=f"{host}:{port}",
+                )
+        return self.async_show_form(
+            step_id="user",
+            data_schema=_detector_schema(user_input or {}, reconfigure=False),
+            errors=errors,
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Change the name, address or token (blank keeps it)."""
+        subentry = self._get_reconfigure_subentry()
+        data = dict(subentry.data)
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            token = user_input.get(CONF_DETECTOR_TOKEN) or data[CONF_DETECTOR_TOKEN]
+            found = await self._check(
+                user_input, token, errors, except_id=subentry.subentry_id
+            )
+            if found:
+                host, port = found
+                return self.async_update_and_abort(
+                    self._get_entry(),
+                    subentry,
+                    title=user_input[CONF_NAME],
+                    data={
+                        CONF_DETECTOR_HOST: host,
+                        CONF_DETECTOR_PORT: port,
+                        CONF_DETECTOR_TOKEN: token,
+                    },
+                    unique_id=f"{host}:{port}",
+                )
+        values = user_input or {CONF_NAME: subentry.title, **data}
+        values = {k: v for k, v in values.items() if k != CONF_DETECTOR_TOKEN}
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=_detector_schema(values, reconfigure=True),
+            errors=errors,
         )

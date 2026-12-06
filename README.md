@@ -21,6 +21,8 @@ second key with the `admin` role adds channel control and packet captures.
 - Repairs issues when a datasource you expect to be up is down.
 - Optional, with an admin key: **lock a radio on a channel**, **capture packets** from
   Kismet's ring buffer, **watch a MAC**, and **follow incidents** automatically.
+- Optional: **FlexHD LED rings** showing the threat level, and an **ESP32-C5 jamming
+  detector** with its per-band state, events and settings.
 - Diagnostics download with the API keys redacted.
 
 Tested against Kismet **2026-10-R1** and Home Assistant **2026.10**.
@@ -415,6 +417,51 @@ the Kismet entry: **Settings → Devices & services → Kismet → Add LED ring*
 - If the token is rejected, or the sensor has none, the light and sensor become
   unavailable and a repair issue says how to fix it. The mode stays usable, so schedules
   keep working.
+
+## ESP32-C5 jamming detector (optional)
+
+An ESP32-C5 running [ESP-WiFi-Jam-Detector](https://github.com/TheDigital1/ESP-WiFi-Jam-Detector)
+(headless on a Seeed XIAO ESP32-C5) plugs into the Kismet server, where rf-jamwatch reads
+it over USB and raises Kismet's `RFJAMMING` alert (the **Jamming active** sensor).
+jamwatch also serves the board's state and takes commands on a token-protected API
+(kismet-wids `stack/README.md`, "Home Assistant"), so the board shows up here as its own
+device, with no MQTT broker: **Settings → Devices & services → Kismet → Add jamming
+detector**.
+
+**Adding a detector**
+
+- Enter a name, the host and port where jamwatch's API is published (Compose default
+  2502), and its `API_TOKEN` (`JAMWATCH_API_TOKEN` in Compose).
+- The form checks the token with one request.
+- The token is stored in HA only. It's never logged, never in attributes, and redacted
+  in diagnostics.
+
+**Entities per detector** (its own device; `<band>` is 2.4 GHz and 5 GHz)
+
+| Entity | What it shows or does |
+| --- | --- |
+| `<band>` alarm | On while the board has the band in ALARM. Kismet's RFJAMMING waits until an ALARM has held 30 s; this follows the board at once |
+| `<band>` state | `learning`, `normal`, `suspect`, `alarm`, or `off` when the band isn't scanned |
+| `<band>` kind | Which detector raised it: `wideband`, `swept`, `narrowband`, `pulsed`, or `none` |
+| `<band>` floor rise | Median noise-floor rise over the learned baseline, dB (unknown while learning) |
+| `<band>` occupancy | Occupancy from the latest sweep, % |
+| `<band>` alarms since boot | Count of ALARMs |
+| `<band>` state change (event) | Fires on each state change, with `from`, `kind` and `floor_db` |
+| `<band>` clipping, learning (diagnostic) | Receiver clipping %, baseline learning progress % |
+| Connected (diagnostic) | jamwatch is talking to the board |
+| Uptime (diagnostic, disabled) | Seconds since the board booted |
+| Relearn baseline (button) | The board forgets both baselines and learns again (about a minute). Use it after moving the board |
+| Bands scanned (select) | 2.4 and 5 GHz, 2.4 GHz only, 5 GHz only |
+| Settings (numbers) | One per setting the board lists (learn time, rise thresholds, hold and clear times, ...), with its range and step. The board saves them to flash |
+| Alarm beep (switch) | Only on boards with a buzzer, not the headless build |
+
+**Polling**
+
+- HA reads the detector every 10 s, the rate the board reports at. State changes in
+  between aren't lost: jamwatch keeps the last 50, and the event entity fires each once,
+  in order.
+- If the token is rejected, or jamwatch has none, the entities become unavailable and a
+  repair issue says how to fix it.
 
 ## Development
 

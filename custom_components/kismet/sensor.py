@@ -8,16 +8,28 @@ from typing import Any
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
+    SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import EntityCategory, UnitOfInformation
+from homeassistant.const import (
+    PERCENTAGE,
+    EntityCategory,
+    UnitOfInformation,
+    UnitOfTime,
+)
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.util import dt as dt_util
 
 from . import KismetConfigEntry
-from .entity import KismetServerEntity, KismetSourceEntity, new_source_uuids
+from .entity import (
+    KismetDetectorEntity,
+    KismetServerEntity,
+    KismetSourceEntity,
+    new_source_uuids,
+)
+from .jamdetector import BANDS, KINDS, STATES
 
 PARALLEL_UPDATES = 0
 
@@ -42,6 +54,19 @@ async def async_setup_entry(
             KismetMemorySensor(entry),
         ]
     )
+
+    for subentry_id, detector in entry.runtime_data.detectors.items():
+        detector_sensors: list[SensorEntity] = [KismetDetectorUptimeSensor(entry, detector)]
+        for band in BANDS:
+            detector_sensors += [
+                KismetDetectorStateSensor(entry, detector, band),
+                KismetDetectorKindSensor(entry, detector, band),
+                *(
+                    KismetDetectorBandSensor(entry, detector, band, desc)
+                    for desc in DETECTOR_BAND_SENSORS
+                ),
+            ]
+        async_add_entities(detector_sensors, config_subentry_id=subentry_id)
 
     known: set[str] = set()
 
@@ -305,3 +330,117 @@ class KismetLastErrorSensor(KismetSourceEntity, SensorEntity):
             "retry_attempts": src.raw.get("kismet.datasource.retry_attempts"),
             "total_retry_attempts": src.raw.get("kismet.datasource.total_retry_attempts"),
         }
+
+
+# --- ESP32-C5 jamming detector ----------------------------------------------------------
+
+
+class KismetDetectorStateSensor(KismetDetectorEntity, SensorEntity):
+    """learning, normal, suspect, alarm; ``off`` when the band isn't scanned."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = STATES
+
+    def __init__(self, entry: KismetConfigEntry, detector, band: str) -> None:
+        super().__init__(entry, detector, "detector_state", band)
+
+    @property
+    def native_value(self) -> str | None:
+        state = self.coordinator.data
+        return state.band_state(self.band) if state else None
+
+
+class KismetDetectorKindSensor(KismetDetectorEntity, SensorEntity):
+    """Which detector raised SUSPECT or ALARM; ``none`` otherwise."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = KINDS
+
+    def __init__(self, entry: KismetConfigEntry, detector, band: str) -> None:
+        super().__init__(entry, detector, "detector_kind", band)
+
+    @property
+    def native_value(self) -> str | None:
+        state = self.coordinator.data
+        if state is None or state.band_state(self.band) is None:
+            return None
+        kind = self.band_data.get("kind")
+        return kind if kind in KINDS else None
+
+
+DETECTOR_BAND_SENSORS = (
+    SensorEntityDescription(
+        key="detector_floor",
+        native_unit_of_measurement="dB",
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+    ),
+    SensorEntityDescription(
+        key="detector_occupancy",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    SensorEntityDescription(
+        key="detector_alarms",
+        state_class=SensorStateClass.TOTAL_INCREASING,
+    ),
+    SensorEntityDescription(
+        key="detector_clipping",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    SensorEntityDescription(
+        key="detector_learning",
+        native_unit_of_measurement=PERCENTAGE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+)
+# The API field behind each.
+_BAND_FIELDS = {
+    "detector_floor": "floor_db",
+    "detector_occupancy": "occupancy_pct",
+    "detector_alarms": "alarms",
+    "detector_clipping": "clipped_pct",
+    "detector_learning": "learn_pct",
+}
+
+
+class KismetDetectorBandSensor(KismetDetectorEntity, SensorEntity):
+    """A number the board reports per band."""
+
+    def __init__(
+        self, entry: KismetConfigEntry, detector, band: str, desc: SensorEntityDescription
+    ) -> None:
+        super().__init__(entry, detector, desc.key, band)
+        self.entity_description = desc
+
+    @property
+    def native_value(self) -> float | None:
+        state = self.coordinator.data
+        if state is None or state.band_state(self.band) in (None, "off"):
+            return None
+        key = self.entity_description.key
+        # The floor rise is against a baseline that isn't learned yet.
+        if key == "detector_floor" and state.band_state(self.band) == "learning":
+            return None
+        value = self.band_data.get(_BAND_FIELDS[key])
+        return value if isinstance(value, int | float) and not isinstance(value, bool) else None
+
+
+class KismetDetectorUptimeSensor(KismetDetectorEntity, SensorEntity):
+    """Seconds since the board booted."""
+
+    _attr_device_class = SensorDeviceClass.DURATION
+    _attr_native_unit_of_measurement = UnitOfTime.SECONDS
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(self, entry: KismetConfigEntry, detector) -> None:
+        super().__init__(entry, detector, "detector_uptime")
+
+    @property
+    def native_value(self) -> float | None:
+        state = self.coordinator.data
+        return state.uptime_s if state and state.connected else None

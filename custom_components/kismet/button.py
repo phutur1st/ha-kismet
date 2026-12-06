@@ -1,4 +1,4 @@
-"""Buttons for admin actions (only with an admin key)."""
+"""Buttons: admin actions (only with an admin key), and a jamming detector's relearn."""
 
 from __future__ import annotations
 
@@ -9,7 +9,12 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import KismetConfigEntry
 from .control import ControlError, KismetControl
-from .entity import KismetSourceEntity, new_source_uuids, server_device_info
+from .entity import (
+    KismetDetectorEntity,
+    KismetSourceEntity,
+    new_source_uuids,
+    server_device_info,
+)
 
 PARALLEL_UPDATES = 1
 
@@ -20,6 +25,10 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Set up buttons."""
+    for subentry_id, detector in entry.runtime_data.detectors.items():
+        async_add_entities(
+            [KismetDetectorRelearnButton(entry, detector)], config_subentry_id=subentry_id
+        )
     control = entry.runtime_data.control
     if control is None:
         return
@@ -72,3 +81,19 @@ class KismetResumeHopButton(KismetSourceEntity, ButtonEntity):
             await self._control.resume_hop(self._uuid)
         except ControlError as err:
             raise HomeAssistantError(str(err)) from err
+
+
+class KismetDetectorRelearnButton(KismetDetectorEntity, ButtonEntity):
+    """The board forgets both bands' baselines and learns them again.
+
+    Use it after moving the board or changing the APs around it. Until it has learned
+    (about a minute) it can't raise SUSPECT or ALARM.
+    """
+
+    _attr_icon = "mdi:school-outline"
+
+    def __init__(self, entry: KismetConfigEntry, detector) -> None:
+        super().__init__(entry, detector, "detector_relearn")
+
+    async def async_press(self) -> None:
+        await self.detector.async_command({"c": "relearn"})
